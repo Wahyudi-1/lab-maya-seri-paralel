@@ -1743,3 +1743,495 @@ input[type="range"]::-moz-range-thumb {
     grid-template-columns: 1fr 1fr;
   }
 }
+/* =====================================================================
+   TAHAP 3D: LKPD PENGAMATAN, EKSPOR LOKAL & EVALUASI 5 SOAL (IFP 16:9)
+   ===================================================================== */
+
+.lkpd-header-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.25fr);
+  gap: 10px;
+  align-items: end;
+  background: var(--surface);
+  border: 2px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+}
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field-label {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.lkpd-header-grid .form-input {
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 0.9rem;
+}
+
+.lkpd-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.lkpd-toolbar-actions .btn {
+  min-height: 44px;
+  padding: 6px 12px;
+  font-size: 0.84rem;
+}
+
+/* Form Tambah Baris Manual Inline */
+.manual-entry-card {
+  background: #f0f9ff;
+  border: 2px solid var(--primary);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.manual-entry-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.manual-entry-grid .form-input,
+.manual-entry-grid select {
+  min-height: 42px;
+  padding: 6px 8px;
+  font-size: 0.86rem;
+}
+
+.manual-entry-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Tabel Pengamatan */
+.lkpd-table-wrap {
+  max-height: 230px;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.lkpd-table {
+  font-size: 0.82rem;
+  min-width: 740px;
+}
+
+.lkpd-table th,
+.lkpd-table td {
+  padding: 7px 8px;
+  vertical-align: middle;
+}
+
+.lkpd-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  white-space: nowrap;
+}
+
+.lkpd-table td.cell-mono {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.lkpd-empty-state {
+  padding: 18px 14px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.topo-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.topo-tag.is-series {
+  background: #e0f2fe;
+  color: #075985;
+}
+
+.topo-tag.is-parallel {
+  background: #dcfce7;
+  color: #14532d;
+}
+
+.topo-tag.is-mixed {
+  background: #fef3c7;
+  color: #78350f;
+}
+
+.btn-row-del {
+  min-height: 36px;
+  min-width: 44px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--danger);
+  background: var(--surface);
+  color: var(--danger);
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* Pertanyaan Analisis & Refleksi */
+.reflection-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.reflection-card {
+  background: var(--surface);
+  border: 2px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reflection-q {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-main);
+  line-height: 1.32;
+}
+
+.reflection-card .form-textarea {
+  min-height: 68px;
+  padding: 7px 9px;
+  font-size: 0.84rem;
+  line-height: 1.35;
+}
+
+/* Baris Ekspor Lokal */
+.lkpd-export-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--surface-alt);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 8px 12px;
+}
+
+.export-note {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.export-btn-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.export-btn-group .btn {
+  min-height: 42px;
+  padding: 6px 12px;
+  font-size: 0.84rem;
+}
+
+.copy-fallback-box {
+  background: var(--surface);
+  border: 2px solid var(--primary);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.copy-fallback-box .form-textarea {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  min-height: 120px;
+}
+
+/* =====================================================================
+   EVALUASI (5 Soal Studi Kasus — 1 Soal Fokus Ramah IFP)
+   ===================================================================== */
+.quiz-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--surface);
+  border: 2px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 8px 12px;
+}
+
+.quiz-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.quiz-num-pill {
+  min-width: 48px;
+  min-height: 42px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  border: 2px solid var(--border-strong);
+  background: var(--surface-alt);
+  color: var(--text-main);
+  font-size: 0.86rem;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.quiz-num-pill.is-current {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.quiz-num-pill.is-correct:not(.is-current) {
+  border-color: var(--success);
+  background: var(--success-soft);
+  color: #14532d;
+}
+
+.quiz-num-pill.is-wrong:not(.is-current) {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: #7f1d1d;
+}
+
+.quiz-stats-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.quiz-score-chip {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  font-weight: 800;
+  font-size: 0.88rem;
+}
+
+.quiz-card-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.quiz-topic-tag {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.quiz-stem {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--text-main);
+}
+
+.quiz-options-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.quiz-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 54px;
+  padding: 10px 12px;
+  font-size: 0.92rem;
+  line-height: 1.32;
+}
+
+.opt-key {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--surface-soft);
+  color: var(--text-main);
+  font-weight: 800;
+  font-size: 0.84rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.quiz-option.is-correct .opt-key {
+  background: var(--success);
+  color: #ffffff;
+}
+
+.quiz-option.is-wrong .opt-key {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.opt-marker {
+  margin-left: auto;
+  font-weight: 900;
+  font-size: 1.05rem;
+  flex-shrink: 0;
+}
+
+.quiz-option:disabled {
+  cursor: default;
+  opacity: 0.96;
+}
+
+.quiz-feedback-box {
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-size: 0.89rem;
+  line-height: 1.38;
+  border: 2px solid var(--border);
+}
+
+.quiz-feedback-box.is-correct {
+  background: var(--success-soft);
+  border-color: var(--success);
+  color: #14532d;
+}
+
+.quiz-feedback-box.is-wrong {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: #7f1d1d;
+}
+
+.quiz-nav-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Ringkasan Skor Akhir */
+.quiz-summary-card {
+  background: var(--surface);
+  border: 2px solid var(--primary);
+  border-radius: var(--radius-md);
+  padding: 16px 18px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+}
+
+.score-circle {
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: var(--primary-soft);
+  border: 6px solid var(--primary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.score-circle strong {
+  font-size: 2rem;
+  line-height: 1;
+  color: var(--primary-dark);
+}
+
+.score-circle span {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--text-muted);
+}
+
+.summary-review-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.review-chip {
+  padding: 7px 6px;
+  border-radius: var(--radius-sm);
+  text-align: center;
+  font-size: 0.8rem;
+  font-weight: 800;
+  border: 1.5px solid var(--border);
+  background: var(--surface-alt);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.review-chip.is-correct {
+  border-color: var(--success);
+  background: var(--success-soft);
+  color: #14532d;
+}
+
+.review-chip.is-wrong {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: #7f1d1d;
+}
+
+@media (max-width: 960px) {
+  .lkpd-header-grid,
+  .reflection-grid,
+  .quiz-options-grid,
+  .quiz-summary-card {
+    grid-template-columns: 1fr;
+  }
+  .manual-entry-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .summary-review-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .score-circle {
+    margin: 0 auto;
+  }
+}
