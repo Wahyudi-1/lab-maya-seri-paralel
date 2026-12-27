@@ -42,6 +42,23 @@
           </svg>
           <span class="btn-label-inline" id="audio-status-text">Suara</span>
         </button>
+
+        <!-- Tombol Layar Penuh opsional untuk IFP 75" (tetap hidden bila tidak didukung / dibatasi iframe) -->
+        <button type="button" class="icon-btn" id="btn-fullscreen" aria-pressed="false" aria-label="Aktifkan layar penuh" hidden>
+          <svg class="icon-fs-enter" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <polyline points="9 21 3 21 3 15"></polyline>
+            <line x1="21" y1="3" x2="14" y2="10"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+          <svg class="icon-fs-exit" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <polyline points="4 14 10 14 10 20"></polyline>
+            <polyline points="20 10 14 10 14 4"></polyline>
+            <line x1="14" y1="10" x2="21" y2="3"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+          <span class="btn-label-inline" id="fullscreen-status-text">Penuh</span>
+        </button>
       </div>
     </header>
 
@@ -102,7 +119,7 @@
         <div class="sim-layout">
           <!-- Kolom Kiri: Papan Rangkaian SVG + Alat Ukur + Umpan Balik -->
           <div class="sim-board-col">
-            <div class="sim-toolbar" id="sim-toolbar" aria-label="Pilihan topologi dan tampilan komponen">
+            <div class="sim-toolbar" id="sim-toolbar" role="toolbar" aria-label="Pilihan topologi dan tampilan komponen">
               <!-- Diisi tombol topologi (Seri/Paralel/Campuran), beban (Lampu/Resistor), & arah arus pada Tahap 3C -->
             </div>
 
@@ -197,22 +214,22 @@
       </button>
     </footer>
 
-  </main>
-
-  <!-- MODAL KONFIRMASI INLINE (Pengganti confirm() browser agar aman di iframe sandbox) -->
-  <div class="modal-backdrop" id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title" hidden>
-    <div class="modal-card">
-      <h2 id="confirm-modal-title">Konfirmasi Tindakan</h2>
-      <p id="confirm-modal-message">Apakah kamu yakin ingin melanjutkan?</p>
-      <div class="modal-actions">
-        <button type="button" class="btn btn-secondary" id="btn-confirm-cancel">Batal</button>
-        <button type="button" class="btn btn-danger" id="btn-confirm-ok">Ya, Lanjutkan</button>
+    <!-- MODAL KONFIRMASI INLINE (Di dalam #lab-stage agar tetap tampil saat mode layar penuh IFP) -->
+    <div class="modal-backdrop" id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title" hidden>
+      <div class="modal-card" tabindex="-1">
+        <h2 id="confirm-modal-title">Konfirmasi Tindakan</h2>
+        <p id="confirm-modal-message">Apakah kamu yakin ingin melanjutkan?</p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" id="btn-confirm-cancel">Batal</button>
+          <button type="button" class="btn btn-danger" id="btn-confirm-ok">Ya, Lanjutkan</button>
+        </div>
       </div>
     </div>
-  </div>
 
-  <!-- NOTIFIKASI TOAST NON-BLOKIR -->
-  <div class="stage-toast" id="stage-toast" role="status" aria-live="polite" hidden></div>
+    <!-- NOTIFIKASI TOAST NON-BLOKIR (Di dalam #lab-stage agar tidak terpotong di mode layar penuh IFP) -->
+    <div class="stage-toast" id="stage-toast" role="status" aria-live="polite" hidden></div>
+
+  </main>
 
   <!-- Skrip Modular Offline (Dimasukkan bertahap pada Tahap 3B - 3E) -->
   <script src="./js/audio.js" defer></script>
