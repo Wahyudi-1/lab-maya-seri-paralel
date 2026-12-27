@@ -2235,3 +2235,126 @@ input[type="range"]::-moz-range-thumb {
     margin: 0 auto;
   }
 }
+/* =====================================================================
+   TAHAP 3E: POLISH SENTUH IFP (>= 44x44 px), LAYAR 720p & MODE CETAK
+   ===================================================================== */
+
+/* Peningkatan target sentuh pada layar sentuh (IFP, tablet, ponsel) */
+@media (pointer: coarse) {
+  .seg-btn,
+  .probe-pill,
+  .mini-pill,
+  .btn-row-del,
+  .preset-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .mini-pill {
+    padding: 4px 10px;
+  }
+  .step-pill {
+    min-height: 46px;
+  }
+}
+
+/* Kerapatan presisi untuk panggung 1280x720 agar bebas scroll vertikal */
+@media (min-width: 821px) and (max-height: 760px) {
+  .stage-header {
+    padding: 7px 14px;
+  }
+  .stage-footer {
+    padding: 6px 14px;
+  }
+  .stage-body {
+    padding: 10px 14px;
+  }
+  .sim-layout {
+    gap: 10px;
+  }
+  .sim-control-col {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  #sim-controls-slot {
+    gap: 5px;
+  }
+  .circuit-canvas-wrap svg {
+    min-height: 185px;
+    max-height: 300px;
+  }
+  .sim-control-col input[type="range"] {
+    min-height: 40px;
+  }
+  .stepper-btn {
+    width: 42px;
+    height: 42px;
+    min-width: 42px;
+    min-height: 42px;
+  }
+  .stepper-row {
+    grid-template-columns: 42px minmax(0, 1fr) 42px;
+  }
+  .preset-btn {
+    min-height: 34px;
+    padding: 4px 8px;
+  }
+  .lkpd-table-wrap {
+    max-height: 195px;
+  }
+}
+
+/* Guard overflow teks panjang & angka stabil */
+.meter-value,
+.control-val-badge,
+.bar-val,
+.lkpd-table td.cell-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+.screen,
+.tab-panel,
+.card,
+.sim-board-col,
+.sim-control-col {
+  min-width: 0;
+}
+
+/* Mode Cetak Bersih untuk Guru/Murid (hanya konten utama) */
+@media print {
+  body {
+    background: #ffffff;
+    padding: 0;
+    display: block;
+  }
+  .lab-stage {
+    width: 100%;
+    max-width: none;
+    aspect-ratio: auto;
+    box-shadow: none;
+    border-radius: 0;
+    display: block;
+  }
+  .stage-header,
+  .stage-footer,
+  .header-actions,
+  .panel-topbar,
+  .lkpd-toolbar-actions,
+  .lkpd-export-bar,
+  .btn-row-del,
+  .modal-backdrop,
+  .stage-toast {
+    display: none !important;
+  }
+  .stage-body {
+    overflow: visible;
+    padding: 0;
+  }
+  .lkpd-table-wrap {
+    max-height: none;
+    overflow: visible;
+    border: 1px solid #94a3b8;
+  }
+  .reflection-grid {
+    grid-template-columns: 1fr;
+  }
+}
