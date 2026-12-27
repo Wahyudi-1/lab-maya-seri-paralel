@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="description" content="Laboratorium Maya interaktif untuk mengeksplorasi rangkaian listrik seri, paralel, dan campuran.">
+  <title>Rangkaian Listrik Seri dan Paralel — Lab Maya</title>
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+  <main class="lab-stage" id="lab-stage" aria-label="Laboratorium Maya Rangkaian Listrik Seri dan Paralel">
+
+    <!-- HEADER PERSISTEN: Judul Ringkas, Indikator Progres & Kontrol Audio -->
+    <header class="stage-header">
+      <div class="brand-badge">
+        <span class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"></path>
+          </svg>
+        </span>
+        <span class="brand-title">Rangkaian Seri &amp; Paralel</span>
+      </div>
+
+      <div class="progress-wrapper" aria-live="polite">
+        <span class="progress-label" id="progress-label">Langkah 1 dari 5: Laman Muka</span>
+        <div class="progress-track" id="progress-track" role="progressbar" aria-label="Progres langkah Lab Maya" aria-valuemin="1" aria-valuemax="5" aria-valuenow="1">
+          <div class="progress-fill" id="progress-fill" style="width: 20%;"></div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="btn-audio-toggle" aria-pressed="false" aria-label="Matikan efek suara">
+          <svg class="icon-sound-on" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+          <svg class="icon-sound-off" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="23" y1="9" x2="17" y2="15"></line>
+            <line x1="17" y1="9" x2="23" y2="15"></line>
+          </svg>
+          <span class="btn-label-inline" id="audio-status-text">Suara</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- AREA KONTEN UTAMA (5 Layar SPA — Seluruh State Tetap Tersimpan) -->
+    <div class="stage-body" id="stage-body">
+
+      <!-- LAYAR 1: LAMAN MUKA / COVER (Bersih dari nama & logo kreator) -->
+      <section class="screen screen-cover" id="screen-cover" data-screen="cover" aria-labelledby="cover-heading">
+        <div class="cover-layout">
+          <div class="cover-copy">
+            <span class="eyebrow-tag">Laboratorium Maya Fisika</span>
+            <h1 id="cover-heading">Rangkaian Listrik Seri dan Paralel</h1>
+            <p class="cover-desc">
+              Amati aliran arus, pembagian tegangan, dan perubahan kecerahan lampu secara langsung saat kamu merancang rangkaian seri, paralel, maupun campuran.
+            </p>
+            <div class="cover-cta-row">
+              <button type="button" class="btn btn-primary btn-lg" data-nav-target="simulasi">
+                Mulai Lab Maya
+              </button>
+              <button type="button" class="btn btn-secondary btn-lg" data-nav-target="panduan">
+                Baca Teori &amp; Panduan
+              </button>
+            </div>
+          </div>
+          <div class="cover-visual" id="cover-visual-slot" aria-label="Ilustrasi rangkaian listrik seri dan paralel">
+            <!-- Diisi SVG hero interaktif pada Tahap 3B -->
+          </div>
+        </div>
+      </section>
+
+      <!-- LAYAR 2: PANDUAN & TEORI -->
+      <section class="screen screen-panduan" id="screen-panduan" data-screen="panduan" aria-label="Panduan dan Teori" hidden>
+        <div class="panel-topbar">
+          <div class="tabs-bar" role="tablist" aria-label="Menu Panduan dan Materi">
+            <button type="button" class="tab-btn is-active" id="tab-btn-teori" role="tab" aria-selected="true" aria-controls="panel-teori" data-tab-group="panduan" data-tab="teori">
+              Teori Inti
+            </button>
+            <button type="button" class="tab-btn" id="tab-btn-prosedur" role="tab" aria-selected="false" aria-controls="panel-prosedur" data-tab-group="panduan" data-tab="prosedur">
+              Prosedur Percobaan
+            </button>
+          </div>
+          <button type="button" class="btn btn-primary" data-nav-target="simulasi">
+            Ke Simulasi →
+          </button>
+        </div>
+
+        <div class="tab-panel" id="panel-teori" role="tabpanel" aria-labelledby="tab-btn-teori" data-tab-panel="panduan:teori">
+          <!-- Diisi materi teori & 3 diagram SVG pada Tahap 3B -->
+        </div>
+
+        <div class="tab-panel" id="panel-prosedur" role="tabpanel" aria-labelledby="tab-btn-prosedur" data-tab-panel="panduan:prosedur" hidden>
+          <!-- Diisi pengenalan alat & langkah kerja berurutan pada Tahap 3B -->
+        </div>
+      </section>
+
+      <!-- LAYAR 3: SIMULASI INTERAKTIF DUA ARAH -->
+      <section class="screen screen-simulasi" id="screen-simulasi" data-screen="simulasi" aria-label="Simulasi Rangkaian Listrik" hidden>
+        <div class="sim-layout">
+          <!-- Kolom Kiri: Papan Rangkaian SVG + Alat Ukur + Umpan Balik -->
+          <div class="sim-board-col">
+            <div class="sim-toolbar" id="sim-toolbar" aria-label="Pilihan topologi dan tampilan komponen">
+              <!-- Diisi tombol topologi (Seri/Paralel/Campuran), beban (Lampu/Resistor), & arah arus pada Tahap 3C -->
+            </div>
+
+            <div class="circuit-canvas-wrap" id="circuit-canvas-wrap">
+              <!-- Diisi skema SVG interaktif + tap node ukur + sakelar pada Tahap 3C -->
+            </div>
+
+            <div class="meter-strip" id="meter-strip" aria-live="polite">
+              <!-- Diisi tampilan Amperemeter, Voltmeter, R_total, P_total & grafik mini pada Tahap 3C -->
+            </div>
+
+            <div class="feedback-banner" id="sim-feedback" role="status" aria-live="polite">
+              <!-- Diisi penjelasan fisika kontekstual & peringatan arus tinggi pada Tahap 3C -->
+            </div>
+          </div>
+
+          <!-- Kolom Kanan: Panel Kontrol Variabel, Preset Skenario & Aksi -->
+          <aside class="sim-control-col" aria-label="Panel Pengaturan Variabel Simulasi">
+            <div id="sim-controls-slot">
+              <!-- Diisi slider + tombol -/+ V, R1, R2, R3, skenario cepat pada Tahap 3C -->
+            </div>
+            <div class="sim-action-row">
+              <button type="button" class="btn btn-success btn-block" id="btn-record-lkpd">
+                Catat ke LKPD
+              </button>
+              <button type="button" class="btn btn-outline-danger btn-block" id="btn-reset-sim">
+                Reset Eksperimen
+              </button>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- LAYAR 4: LKPD & EVALUASI -->
+      <section class="screen screen-lkpd" id="screen-lkpd" data-screen="lkpd" aria-label="LKPD dan Evaluasi" hidden>
+        <div class="panel-topbar">
+          <div class="tabs-bar" role="tablist" aria-label="Menu LKPD dan Evaluasi">
+            <button type="button" class="tab-btn is-active" id="tab-btn-lkpd" role="tab" aria-selected="true" aria-controls="panel-lkpd" data-tab-group="lkpd" data-tab="lkpd">
+              LKPD Pengamatan
+            </button>
+            <button type="button" class="tab-btn" id="tab-btn-evaluasi" role="tab" aria-selected="false" aria-controls="panel-evaluasi" data-tab-group="lkpd" data-tab="evaluasi">
+              Evaluasi (5 Soal)
+            </button>
+          </div>
+          <span class="badge-count" id="lkpd-count-badge">0 data tercatat</span>
+        </div>
+
+        <div class="tab-panel" id="panel-lkpd" role="tabpanel" aria-labelledby="tab-btn-lkpd" data-tab-panel="lkpd:lkpd">
+          <!-- Diisi tabel pengamatan, refleksi & ekspor lokal pada Tahap 3D -->
+        </div>
+
+        <div class="tab-panel" id="panel-evaluasi" role="tabpanel" aria-labelledby="tab-btn-evaluasi" data-tab-panel="lkpd:evaluasi" hidden>
+          <!-- Diisi 5 soal studi kasus, pembahasan & skor pada Tahap 3D -->
+        </div>
+      </section>
+
+      <!-- LAYAR 5: IDENTITAS KREATOR & KREDIT (Halaman Paling Belakang) -->
+      <section class="screen screen-kreator" id="screen-kreator" data-screen="kreator" aria-label="Identitas Kreator dan Kredit" hidden>
+        <div id="kreator-content-slot">
+          <!-- Diisi identitas Wahyudi - UPT SMAN 1 Balongpanggang Gresik - Jawa Timur & kredit aset pada Tahap 3B -->
+        </div>
+      </section>
+
+    </div>
+
+    <!-- NAVIGASI BAWAH PERSISTEN: Bebas Berpindah Tanpa Reset State -->
+    <footer class="stage-footer">
+      <button type="button" class="btn btn-secondary nav-edge-btn" id="btn-prev-step" disabled>
+        ← Sebelumnya
+      </button>
+
+      <nav class="step-nav" id="step-nav" aria-label="Daftar Langkah Lab Maya">
+        <button type="button" class="step-pill is-active" data-nav-target="cover" aria-current="step">
+          <span class="step-num">1</span><span class="step-text">Muka</span>
+        </button>
+        <button type="button" class="step-pill" data-nav-target="panduan">
+          <span class="step-num">2</span><span class="step-text">Teori</span>
+        </button>
+        <button type="button" class="step-pill" data-nav-target="simulasi">
+          <span class="step-num">3</span><span class="step-text">Simulasi</span>
+        </button>
+        <button type="button" class="step-pill" data-nav-target="lkpd">
+          <span class="step-num">4</span><span class="step-text">LKPD</span>
+        </button>
+        <button type="button" class="step-pill" data-nav-target="kreator">
+          <span class="step-num">5</span><span class="step-text">Kreator</span>
+        </button>
+      </nav>
+
+      <button type="button" class="btn btn-primary nav-edge-btn" id="btn-next-step">
+        Berikutnya →
+      </button>
+    </footer>
+
+  </main>
+
+  <!-- MODAL KONFIRMASI INLINE (Pengganti confirm() browser agar aman di iframe sandbox) -->
+  <div class="modal-backdrop" id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title" hidden>
+    <div class="modal-card">
+      <h2 id="confirm-modal-title">Konfirmasi Tindakan</h2>
+      <p id="confirm-modal-message">Apakah kamu yakin ingin melanjutkan?</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="btn-confirm-cancel">Batal</button>
+        <button type="button" class="btn btn-danger" id="btn-confirm-ok">Ya, Lanjutkan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- NOTIFIKASI TOAST NON-BLOKIR -->
+  <div class="stage-toast" id="stage-toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- Skrip Modular Offline (Dimasukkan bertahap pada Tahap 3B - 3E) -->
+  <script src="./js/audio.js" defer></script>
+  <script src="./js/simulation.js" defer></script>
+  <script src="./js/lkpd-evaluasi.js" defer></script>
+  <script src="./js/app.js" defer></script>
+</body>
+</html>
