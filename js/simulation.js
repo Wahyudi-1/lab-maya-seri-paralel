@@ -1,70 +1,144 @@
-/* ==========================================================================
-   LAB MAYA RUANG MURID — js/simulation.js (Produksi IFP 16:9 & Zero-Scroll)
-   Topik         : Rangkaian Listrik Seri, Paralel, dan Campuran
-   Kompatibilitas: Chrome 64+, Edge 79+, Firefox 67+, Opera 51+, Safari 12+
-   Prinsip       : ES5 murni, tanpa alert/confirm/prompt, SVG 16:9 tajam,
-                   Pointer Events + fallback Touch + alternatif ketuk-pilih,
-                   sinkron kecepatan partikel, bebas scroll internal.
-   ========================================================================== */
+/* =====================================================================
+   Lab Maya: Rangkaian Listrik Seri dan Paralel
+   Engine Simulasi Inti (js/simulation.js)
+   - Dual Mode: "Komponen Asli" (realistik) & "Diagram Skema" (baku)
+   - ViewBox 740x330 proporsional & bebas overlap di semua kombinasi
+   - Zero-scroll panel kontrol kanan + auto-hide tombol duplikat lama
+   - 100% Offline, Aman Iframe Sandbox, ES5 murni (Chrome 64+ / Safari 12+)
+   ===================================================================== */
 
-window.LabSimulation = (function () {
-  var SIM_STORAGE_KEY = "lab_maya_rangkaian_sim_v1";
-  var OBS_FALLBACK_KEY = "lab_maya_rangkaian_obs_fallback_v1";
-  var SVG_NS = "http://www.w3.org/2000/svg";
-  var MAX_PARTICLE_SPEED = 2.2;
-  var OVERLOAD_CURRENT_A = 10.0;
+(function () {
+  "use strict";
+
+  var STORAGE_KEY_SIM = "lab_maya_sp_sim_state_v1";
+  var V_MIN = 3;
+  var V_MAX = 24;
+  var R_MIN = 2;
+  var R_MAX = 20;
+  var POWER_BRIGHT_REF = 48;
+  var WARN_HIGH = 4;
+  var WARN_VERY_HIGH = 8;
+
+  var RESISTOR_COLORS = [
+    "#1e293b", /* 0 hitam */
+    "#78350f", /* 1 cokelat */
+    "#dc2626", /* 2 merah */
+    "#ea580c", /* 3 oranye */
+    "#eab308", /* 4 kuning */
+    "#16a34a", /* 5 hijau */
+    "#2563eb", /* 6 biru */
+    "#7c3aed", /* 7 ungu */
+    "#64748b", /* 8 abu-abu */
+    "#f8fafc"  /* 9 putih */
+  ];
 
   var DEFAULT_STATE = {
-    mode: "seri",           /* "seri" | "paralel" | "campuran" */
-    switchClosed: true,
-    vSource: 12,            /* 1..24 V */
-    r1: 4,                  /* 1..24 Ohm */
-    r2: 6,                  /* 1..24 Ohm */
-    r3: 12,                 /* 1..24 Ohm */
-    panelTab: "controls",   /* "controls" | "chart" | "detail" */
-    probeTarget: "r1",      /* "v" | "r1" | "r2" | "r3" */
-    probeArmed: false,
-    exploredModes: { seri: true, paralel: false, campuran: false },
-    testedOpenSwitch: false,
-    recordedCount: 0
+    topology: "series",
+    viewMode: "real",     /* "real" | "diagram" */
+    loadType: "lamp",     /* "lamp" | "resistor" */
+    flowMode: "conventional",
+    mainSwitch: true,
+    voltage: 12,
+    r1: 6,
+    r2: 6,
+    r3: 6,
+    active1: true,
+    active2: true,
+    active3: true,
+    probeTarget: "source",
+    chartMode: "power"
   };
 
-  var state = cloneDefaults();
-  var initialized = false;
-  var rafId = null;
-  var lastFrameTs = 0;
-  var branchPhases = {};     /* Penyimpan fase agar partikel tidak melompat */
-  var activeBranches = [];   /* Daftar segmen arus mode aktif */
-  var lastFocusKey = "";
-  var reducedMotion = false;
-  var listenersBound = false;
+  var simState = cloneState(DEFAULT_STATE);
+  var lastWarnLevel = 0;
+  var snapshotSeq = 0;
 
-  /* ----------------------------------------------------------------------
-     1. HELPER UMUM & FORMAT ANGKA
-     ---------------------------------------------------------------------- */
-  function cloneDefaults() {
+  var animRafId = null;
+  var animLastTs = 0;
+  var animPhase = 0;
+  var animTracks = [];
+  var currentStepId = "cover";
+  var reducedMotionQuery = null;
+
+  /* -------------------------------------------------------------------
+     UTILITAS UMUM, SANITASI & PENYIMPANAN
+     ------------------------------------------------------------------- */
+  function cloneState(src) {
     return {
-      mode: DEFAULT_STATE.mode,
-      switchClosed: DEFAULT_STATE.switchClosed,
-      vSource: DEFAULT_STATE.vSource,
-      r1: DEFAULT_STATE.r1,
-      r2: DEFAULT_STATE.r2,
-      r3: DEFAULT_STATE.r3,
-      panelTab: DEFAULT_STATE.panelTab,
-      probeTarget: DEFAULT_STATE.probeTarget,
-      probeArmed: false,
-      exploredModes: { seri: true, paralel: false, campuran: false },
-      testedOpenSwitch: false,
-      recordedCount: 0
+      topology: normalizeTopology(src.topology),
+      viewMode: src.viewMode === "diagram" ? "diagram" : "real",
+      loadType: src.loadType === "resistor" ? "resistor" : "lamp",
+      flowMode: src.flowMode === "electron" ? "electron" : "conventional",
+      mainSwitch: src.mainSwitch !== false,
+      voltage: clampInt(src.voltage, V_MIN, V_MAX, DEFAULT_STATE.voltage),
+      r1: clampInt(src.r1, R_MIN, R_MAX, DEFAULT_STATE.r1),
+      r2: clampInt(src.r2, R_MIN, R_MAX, DEFAULT_STATE.r2),
+      r3: clampInt(src.r3, R_MIN, R_MAX, DEFAULT_STATE.r3),
+      active1: src.active1 !== false,
+      active2: src.active2 !== false,
+      active3: src.active3 !== false,
+      probeTarget: normalizeProbe(src.probeTarget),
+      chartMode: normalizeChartMode(src.chartMode)
     };
   }
 
-  function esc(val) {
-    if (window.LabUtils && typeof window.LabUtils.escapeHtml === "function") {
-      return window.LabUtils.escapeHtml(val);
+  function clampInt(val, min, max, fallback) {
+    var n = Number(val);
+    if (isNaN(n) || !isFinite(n)) return fallback;
+    n = Math.round(n);
+    if (n < min) return min;
+    if (n > max) return max;
+    return n;
+  }
+
+  function normalizeTopology(val) {
+    if (val === "parallel" || val === "mixed" || val === "series") return val;
+    return "series";
+  }
+
+  function normalizeProbe(val) {
+    if (val === "1" || val === "2" || val === "3" || val === "source") return val;
+    return "source";
+  }
+
+  function normalizeChartMode(val) {
+    if (val === "current" || val === "voltage" || val === "power") return val;
+    return "power";
+  }
+
+  function topologyLabel(topo) {
+    if (topo === "parallel") return "Paralel";
+    if (topo === "mixed") return "Campuran";
+    return "Seri";
+  }
+
+  function roundNum(val, digits) {
+    if (val === null || val === undefined || isNaN(val) || !isFinite(val)) {
+      return null;
     }
-    var safe = val == null ? "" : String(val);
-    return safe
+    var factor = Math.pow(10, typeof digits === "number" ? digits : 2);
+    return Math.round(val * factor) / factor;
+  }
+
+  function fmt(val, digits) {
+    if (val === null || val === undefined || isNaN(val)) return "—";
+    if (!isFinite(val)) return "∞";
+    var d = typeof digits === "number" ? digits : 2;
+    return Number(val).toFixed(d).replace(".", ",");
+  }
+
+  function fmtOhm(val) {
+    if (val === null || val === undefined || isNaN(val) || !isFinite(val)) {
+      return "∞";
+    }
+    return fmt(val, 2) + " Ω";
+  }
+
+  function esc(text) {
+    if (window.LabApp && typeof window.LabApp.escapeHtml === "function") {
+      return window.LabApp.escapeHtml(text);
+    }
+    return String(text === null || text === undefined ? "" : text)
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
@@ -72,1253 +146,1879 @@ window.LabSimulation = (function () {
       .replace(/'/g, "&#39;");
   }
 
-  function clamp(val, min, max) {
-    return Math.max(min, Math.min(max, val));
-  }
-
-  function round2(val) {
-    return Math.round(val * 100) / 100;
-  }
-
-  function fmt(val, decimals) {
-    var d = decimals == null ? 2 : decimals;
-    var num = Number(val);
-    if (!isFinite(num)) num = 0;
-    return num.toFixed(d).replace(".", ",");
-  }
-
   function playSfx(name) {
-    if (window.LabUtils && typeof window.LabUtils.playSfx === "function") {
-      window.LabUtils.playSfx(name);
+    if (window.LabApp && typeof window.LabApp.playSfx === "function") {
+      window.LabApp.playSfx(name);
     }
   }
 
-  function showToast(msg, variant) {
-    if (window.LabUtils && typeof window.LabUtils.showToast === "function") {
-      window.LabUtils.showToast(msg, variant);
+  function notify(msg, durationMs) {
+    if (window.LabApp && typeof window.LabApp.showToast === "function") {
+      window.LabApp.showToast(msg, durationMs);
     }
-  }
-
-  function setClassFlag(el, cls, active) {
-    if (!el) return;
-    if (window.LabUtils && typeof window.LabUtils.setClassFlag === "function") {
-      window.LabUtils.setClassFlag(el, cls, active);
-      return;
-    }
-    if (active && el.classList) el.classList.add(cls);
-    else if (el.classList) el.classList.remove(cls);
   }
 
   function saveState() {
-    if (window.LabUtils && typeof window.LabUtils.safeSave === "function") {
-      window.LabUtils.safeSave(SIM_STORAGE_KEY, state);
+    if (window.LabApp && typeof window.LabApp.safeSave === "function") {
+      window.LabApp.safeSave(STORAGE_KEY_SIM, simState);
     }
   }
 
   function loadState() {
-    var saved = null;
-    if (window.LabUtils && typeof window.LabUtils.safeLoad === "function") {
-      saved = window.LabUtils.safeLoad(SIM_STORAGE_KEY, null);
-    }
-    if (!saved || typeof saved !== "object") return;
-
-    if (saved.mode === "seri" || saved.mode === "paralel" || saved.mode === "campuran") {
-      state.mode = saved.mode;
-    }
-    if (typeof saved.switchClosed === "boolean") state.switchClosed = saved.switchClosed;
-    if (typeof saved.vSource === "number") state.vSource = clamp(Math.round(saved.vSource), 1, 24);
-    if (typeof saved.r1 === "number") state.r1 = clamp(Math.round(saved.r1), 1, 24);
-    if (typeof saved.r2 === "number") state.r2 = clamp(Math.round(saved.r2), 1, 24);
-    if (typeof saved.r3 === "number") state.r3 = clamp(Math.round(saved.r3), 1, 24);
-    if (saved.panelTab === "controls" || saved.panelTab === "chart" || saved.panelTab === "detail") {
-      state.panelTab = saved.panelTab;
-    }
-    if (saved.probeTarget === "v" || saved.probeTarget === "r1" || saved.probeTarget === "r2" || saved.probeTarget === "r3") {
-      state.probeTarget = saved.probeTarget;
-    }
-    if (saved.exploredModes && typeof saved.exploredModes === "object") {
-      state.exploredModes = {
-        seri: Boolean(saved.exploredModes.seri),
-        paralel: Boolean(saved.exploredModes.paralel),
-        campuran: Boolean(saved.exploredModes.campuran)
-      };
-    }
-    state.exploredModes[state.mode] = true;
-    state.testedOpenSwitch = Boolean(saved.testedOpenSwitch);
-    if (typeof saved.recordedCount === "number") state.recordedCount = Math.max(0, Math.floor(saved.recordedCount));
-  }
-
-  function trackInteraction() {
-    state.exploredModes[state.mode] = true;
-    if (!state.switchClosed) state.testedOpenSwitch = true;
-    if (window.LabState && typeof window.LabState.get === "function") {
-      window.LabState.get().interactionsCount = (window.LabState.get().interactionsCount || 0) + 1;
-      window.LabState.save();
-    }
-    saveState();
-  }
-
-  function getModeLabel(mode) {
-    if (mode === "paralel") return "Paralel";
-    if (mode === "campuran") return "Campuran";
-    return "Seri";
-  }
-
-  /* Satu sumber kecepatan partikel agar posisi awal & animasi selalu konsisten */
-  function getParticleSpeed(currentA) {
-    if (!currentA || currentA <= 0) return 0;
-    return Math.min(MAX_PARTICLE_SPEED, Math.max(0.08, currentA * 0.14));
-  }
-
-  function checkReducedMotion() {
-    try {
-      if (window.matchMedia) {
-        reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (window.LabApp && typeof window.LabApp.safeLoad === "function") {
+      var saved = window.LabApp.safeLoad(STORAGE_KEY_SIM, null);
+      if (saved && typeof saved === "object") {
+        simState = cloneState(saved);
       }
-    } catch (err) {
-      reducedMotion = false;
     }
   }
 
-  /* ----------------------------------------------------------------------
-     2. PERHITUNGAN FISIKA AKURAT (Seri, Paralel, Campuran R1 + (R2 || R3))
-     ---------------------------------------------------------------------- */
-  function computeMetrics(s) {
-    var src = s || state;
-    var V = clamp(Number(src.vSource) || 12, 1, 24);
-    var R1 = clamp(Number(src.r1) || 4, 1, 24);
-    var R2 = clamp(Number(src.r2) || 6, 1, 24);
-    var R3 = clamp(Number(src.r3) || 12, 1, 24);
-    var closed = Boolean(src.switchClosed);
+  function isReducedMotion() {
+    return Boolean(reducedMotionQuery && reducedMotionQuery.matches);
+  }
 
-    var rParallel = 0;
-    var rTotal = 0;
-    var iTotal = 0;
-    var v1 = 0, v2 = 0, v3 = 0;
-    var i1 = 0, i2 = 0, i3 = 0;
+  function isLoadActive(idx) {
+    if (idx === 1) return simState.active1;
+    if (idx === 2) return simState.active2;
+    return simState.active3;
+  }
 
-    if (src.mode === "seri") {
-      rTotal = R1 + R2 + R3;
-      if (closed) {
-        iTotal = V / rTotal;
-        i1 = iTotal;
-        i2 = iTotal;
-        i3 = iTotal;
-        v1 = iTotal * R1;
-        v2 = iTotal * R2;
-        v3 = iTotal * R3;
-      }
-    } else if (src.mode === "paralel") {
-      rTotal = 1 / ((1 / R1) + (1 / R2) + (1 / R3));
-      rParallel = rTotal;
-      if (closed) {
-        v1 = V;
-        v2 = V;
-        v3 = V;
-        i1 = V / R1;
-        i2 = V / R2;
-        i3 = V / R3;
-        iTotal = i1 + i2 + i3;
-      }
+  /* 4 gelang kode warna standar untuk resistor 2-20 Ohm */
+  function getResistorBands(ohm) {
+    var val = clampInt(ohm, R_MIN, R_MAX, 6);
+    var d1, d2, multColor;
+    if (val < 10) {
+      d1 = val;
+      d2 = 0;
+      multColor = "#ca8a04"; /* x0,1 emas */
     } else {
-      /* Campuran: R1 seri terhadap blok paralel (R2 || R3) */
-      rParallel = (R2 * R3) / (R2 + R3);
-      rTotal = R1 + rParallel;
-      if (closed) {
-        iTotal = V / rTotal;
-        i1 = iTotal;
-        v1 = iTotal * R1;
-        var vBlock = iTotal * rParallel;
-        v2 = vBlock;
-        v3 = vBlock;
-        i2 = vBlock / R2;
-        i3 = vBlock / R3;
-      }
+      d1 = Math.floor(val / 10);
+      d2 = val % 10;
+      multColor = "#1e293b"; /* x1 hitam */
     }
-
-    var p1 = v1 * i1;
-    var p2 = v2 * i2;
-    var p3 = v3 * i3;
-    var pTotal = closed ? V * iTotal : 0;
-    var overload = closed && iTotal > OVERLOAD_CURRENT_A;
-
-    return {
-      mode: src.mode,
-      switchClosed: closed,
-      vSource: V,
-      r1: R1,
-      r2: R2,
-      r3: R3,
-      rParallel: rParallel,
-      rTotal: rTotal,
-      iTotal: iTotal,
-      pTotal: pTotal,
-      v1: v1, v2: v2, v3: v3,
-      i1: i1, i2: i2, i3: i3,
-      p1: p1, p2: p2, p3: p3,
-      overload: overload
-    };
-  }
-
-  function getComponentReading(m, target) {
-    if (target === "v") {
-      return { key: "v", label: "Sumber V", v: m.vSource, i: m.iTotal, p: m.pTotal, r: m.rTotal };
-    }
-    if (target === "r2") {
-      return { key: "r2", label: "R2", v: m.v2, i: m.i2, p: m.p2, r: m.r2 };
-    }
-    if (target === "r3") {
-      return { key: "r3", label: "R3", v: m.v3, i: m.i3, p: m.p3, r: m.r3 };
-    }
-    return { key: "r1", label: "R1", v: m.v1, i: m.i1, p: m.p1, r: m.r1 };
-  }
-
-  function getExploredCount() {
-    var count = 0;
-    if (state.exploredModes.seri) count++;
-    if (state.exploredModes.paralel) count++;
-    if (state.exploredModes.campuran) count++;
-    return count;
-  }
-
-  /* ----------------------------------------------------------------------
-     3. PEMBENTUKAN STRUKTUR DOM #screen-simulasi (Anti-Duplikat Legacy)
-     ---------------------------------------------------------------------- */
-  function hideLegacyDuplicateControls(screen) {
-    var feedbacks = screen.querySelectorAll("#sim-feedback, .sim-feedback");
-    if (feedbacks.length > 1) {
-      for (var i = 0; i < feedbacks.length; i++) {
-        var inRight = window.LabUtils && window.LabUtils.findClosest(feedbacks[i], "#sim-controls-slot");
-        if (!inRight) feedbacks[i].hidden = true;
-      }
-    }
-    var actionRows = screen.querySelectorAll(".sim-action-row");
-    if (actionRows.length > 1) {
-      for (var j = 0; j < actionRows.length; j++) {
-        var actInRight = window.LabUtils && window.LabUtils.findClosest(actionRows[j], "#sim-controls-slot");
-        if (!actInRight) actionRows[j].hidden = true;
-      }
-    }
-  }
-
-  function ensureShellMarkup() {
-    var screen = document.getElementById("screen-simulasi") || document.querySelector('[data-screen="simulasi"]');
-    if (!screen) return null;
-
-    var existingSvgHost = document.getElementById("circuit-svg-host") || document.querySelector(".sim-canvas-wrap");
-    var existingControls = document.getElementById("sim-controls-slot");
-    var existingMeter = document.getElementById("meter-strip");
-
-    if (!existingSvgHost || !existingControls || !existingMeter) {
-      screen.innerHTML = ''
-        + '<div class="sim-layout">'
-        + '  <div class="sim-left">'
-        + '    <div class="sim-toolbar" role="toolbar" aria-label="Pengaturan Mode Rangkaian dan Saklar">'
-        + '      <div class="sim-seg" role="group" aria-label="Pilih Mode Rangkaian">'
-        + '        <button type="button" class="sim-seg-btn" data-sim-mode="seri" data-focus-key="mode-seri" aria-pressed="true">Seri</button>'
-        + '        <button type="button" class="sim-seg-btn" data-sim-mode="paralel" data-focus-key="mode-paralel" aria-pressed="false">Paralel</button>'
-        + '        <button type="button" class="sim-seg-btn" data-sim-mode="campuran" data-focus-key="mode-campuran" aria-pressed="false">Campuran</button>'
-        + '      </div>'
-        + '      <button type="button" id="btn-switch-toggle" class="sim-tb-pill" data-sim-action="toggle-switch" data-focus-key="switch-toggle" aria-pressed="true">Saklar: Tertutup</button>'
-        + '    </div>'
-        + '    <div class="sim-canvas-wrap" id="circuit-svg-host"></div>'
-        + '    <div id="meter-strip" class="meter-strip" aria-live="polite"></div>'
-        + '  </div>'
-        + '  <div id="sim-controls-slot" class="sim-right sim-controls-panel"></div>'
-        + '</div>';
-    } else {
-      /* Pastikan toolbar memiliki kontrol mode & saklar lengkap */
-      var toolbar = screen.querySelector(".sim-toolbar");
-      if (toolbar && !toolbar.querySelector("[data-sim-mode]")) {
-        toolbar.innerHTML = ''
-          + '<div class="sim-seg" role="group" aria-label="Pilih Mode Rangkaian">'
-          + '  <button type="button" class="sim-seg-btn" data-sim-mode="seri" data-focus-key="mode-seri" aria-pressed="true">Seri</button>'
-          + '  <button type="button" class="sim-seg-btn" data-sim-mode="paralel" data-focus-key="mode-paralel" aria-pressed="false">Paralel</button>'
-          + '  <button type="button" class="sim-seg-btn" data-sim-mode="campuran" data-focus-key="mode-campuran" aria-pressed="false">Campuran</button>'
-          + '</div>'
-          + '<button type="button" id="btn-switch-toggle" class="sim-tb-pill" data-sim-action="toggle-switch" data-focus-key="switch-toggle" aria-pressed="true">Saklar: Tertutup</button>';
-      }
-      if (!existingSvgHost.id) existingSvgHost.id = "circuit-svg-host";
-      hideLegacyDuplicateControls(screen);
-    }
-
-    return screen;
-  }
-
-  /* ----------------------------------------------------------------------
-     4. RENDER METER STRIP & TOOLBAR
-     ---------------------------------------------------------------------- */
-  function syncToolbar() {
-    var modeBtns = document.querySelectorAll("[data-sim-mode]");
-    for (var i = 0; i < modeBtns.length; i++) {
-      var btn = modeBtns[i];
-      var active = btn.getAttribute("data-sim-mode") === state.mode;
-      setClassFlag(btn, "is-active", active);
-      btn.setAttribute("aria-pressed", active ? "true" : "false");
-    }
-
-    var swBtn = document.querySelector('[data-sim-action="toggle-switch"]') || document.getElementById("btn-switch-toggle");
-    if (swBtn) {
-      setClassFlag(swBtn, "is-active", state.switchClosed);
-      swBtn.setAttribute("aria-pressed", state.switchClosed ? "true" : "false");
-      swBtn.textContent = state.switchClosed ? "Saklar: Tertutup" : "Saklar: Terbuka";
-    }
-  }
-
-  function renderMeterStrip(m) {
-    var strip = document.getElementById("meter-strip");
-    if (!strip) return;
-
-    if (!strip.querySelector("[data-meter-val]")) {
-      strip.innerHTML = ''
-        + '<div class="meter-card"><span class="meter-label">Tegangan (V)</span><span class="meter-value" data-meter-val="v">0,00 V</span></div>'
-        + '<div class="meter-card"><span class="meter-label">Hambatan Total</span><span class="meter-value" data-meter-val="rt">0,00 &Omega;</span></div>'
-        + '<div class="meter-card"><span class="meter-label">Arus Utama (I)</span><span class="meter-value" data-meter-val="i">0,00 A</span></div>'
-        + '<div class="meter-card"><span class="meter-label">Daya Total (P)</span><span class="meter-value" data-meter-val="p">0,00 W</span></div>';
-    }
-
-    var vEl = strip.querySelector('[data-meter-val="v"]');
-    var rtEl = strip.querySelector('[data-meter-val="rt"]');
-    var iEl = strip.querySelector('[data-meter-val="i"]');
-    var pEl = strip.querySelector('[data-meter-val="p"]');
-
-    if (vEl) vEl.textContent = fmt(m.vSource, 1) + " V";
-    if (rtEl) rtEl.textContent = fmt(m.rTotal, 2) + " \u03A9";
-    if (iEl) {
-      iEl.textContent = fmt(m.iTotal, 2) + " A";
-      iEl.style.color = m.overload ? "#b91c1c" : (m.switchClosed ? "#075985" : "#64748b");
-    }
-    if (pEl) pEl.textContent = fmt(m.pTotal, 2) + " W";
-  }
-
-  /* ----------------------------------------------------------------------
-     5. GEOMETRI & RENDER SVG RANGKAIAN + PARTIKEL KIRCHHOFF
-     ---------------------------------------------------------------------- */
-  function buildBranchDefs(m) {
-    if (m.mode === "seri") {
-      return [
-        {
-          id: "seri-main",
-          points: [[96, 158], [96, 92], [544, 92], [544, 286], [96, 286], [96, 220]],
-          current: m.iTotal,
-          count: 14,
-          color: "#0284c7"
-        }
-      ];
-    }
-    if (m.mode === "paralel") {
-      return [
-        { id: "par-top-main", points: [[96, 158], [96, 92], [266, 92]], current: m.iTotal, count: 4, color: "#0284c7" },
-        { id: "par-top-12", points: [[266, 92], [398, 92]], current: m.i2 + m.i3, count: 3, color: "#0284c7" },
-        { id: "par-top-23", points: [[398, 92], [530, 92]], current: m.i3, count: 2, color: "#0284c7" },
-        { id: "par-b1", points: [[266, 92], [266, 286]], current: m.i1, count: 4, color: "#0f766e" },
-        { id: "par-b2", points: [[398, 92], [398, 286]], current: m.i2, count: 4, color: "#0f766e" },
-        { id: "par-b3", points: [[530, 92], [530, 286]], current: m.i3, count: 4, color: "#0f766e" },
-        { id: "par-bot-32", points: [[530, 286], [398, 286]], current: m.i3, count: 2, color: "#0284c7" },
-        { id: "par-bot-21", points: [[398, 286], [266, 286]], current: m.i2 + m.i3, count: 3, color: "#0284c7" },
-        { id: "par-bot-main", points: [[266, 286], [96, 286], [96, 220]], current: m.iTotal, count: 4, color: "#0284c7" }
-      ];
-    }
-    /* Campuran: R1 seri + (R2 || R3) */
     return [
-      { id: "cmp-top-main", points: [[96, 158], [96, 92], [416, 92]], current: m.iTotal, count: 7, color: "#0284c7" },
-      { id: "cmp-top-23", points: [[416, 92], [536, 92]], current: m.i3, count: 2, color: "#0284c7" },
-      { id: "cmp-b2", points: [[416, 92], [416, 286]], current: m.i2, count: 4, color: "#0f766e" },
-      { id: "cmp-b3", points: [[536, 92], [536, 286]], current: m.i3, count: 4, color: "#0f766e" },
-      { id: "cmp-bot-32", points: [[536, 286], [416, 286]], current: m.i3, count: 2, color: "#0284c7" },
-      { id: "cmp-bot-main", points: [[416, 286], [96, 286], [96, 220]], current: m.iTotal, count: 7, color: "#0284c7" }
+      RESISTOR_COLORS[d1],
+      RESISTOR_COLORS[d2],
+      multColor,
+      "#d97706" /* toleransi emas */
     ];
   }
 
-  function computePolylineLength(pts) {
-    var total = 0;
-    for (var i = 1; i < pts.length; i++) {
-      var dx = pts[i][0] - pts[i - 1][0];
-      var dy = pts[i][1] - pts[i - 1][1];
-      total += Math.sqrt(dx * dx + dy * dy);
-    }
-    return total;
-  }
+  /* -------------------------------------------------------------------
+     PERHITUNGAN FISIKA INTI (Baterai Ideal r = 0 Ω, Kabel Ideal)
+     ------------------------------------------------------------------- */
+  function computeMetrics(s) {
+    var V = s.voltage;
+    var r1 = s.r1;
+    var r2 = s.r2;
+    var r3 = s.r3;
+    var a1 = s.active1;
+    var a2 = s.active2;
+    var a3 = s.active3;
 
-  function pointOnPolyline(pts, ratio) {
-    var total = computePolylineLength(pts);
-    if (total <= 0) return pts[0];
-    var dist = ((ratio % 1) + 1) % 1 * total;
-    var acc = 0;
-    for (var i = 1; i < pts.length; i++) {
-      var dx = pts[i][0] - pts[i - 1][0];
-      var dy = pts[i][1] - pts[i - 1][1];
-      var seg = Math.sqrt(dx * dx + dy * dy);
-      if (acc + seg >= dist || i === pts.length - 1) {
-        var t = seg > 0 ? (dist - acc) / seg : 0;
-        return [pts[i - 1][0] + dx * t, pts[i - 1][1] + dy * t];
+    var m = {
+      topology: s.topology,
+      isOpenCircuit: false,
+      openReason: "",
+      rTotal: null,
+      iTotal: 0,
+      i1: 0,
+      i2: 0,
+      i3: 0,
+      v1: 0,
+      v2: 0,
+      v3: 0,
+      p1: 0,
+      p2: 0,
+      p3: 0,
+      pTotal: 0,
+      rpMixed: null,
+      probeLabel: "Sumber DC",
+      probeVoltage: V,
+      warnLevel: 0,
+      warnText: "",
+      brightestText: "—"
+    };
+
+    if (!s.mainSwitch) {
+      m.isOpenCircuit = true;
+      m.openReason = "Sakelar utama OFF. Tidak ada arus mengalir.";
+    } else if (s.topology === "series") {
+      if (a1 && a2 && a3) {
+        m.rTotal = r1 + r2 + r3;
+        m.iTotal = V / m.rTotal;
+        m.i1 = m.iTotal;
+        m.i2 = m.iTotal;
+        m.i3 = m.iTotal;
+        m.v1 = m.iTotal * r1;
+        m.v2 = m.iTotal * r2;
+        m.v3 = m.iTotal * r3;
+      } else {
+        m.isOpenCircuit = true;
+        var brokenSer = [];
+        if (!a1) brokenSer.push("R₁");
+        if (!a2) brokenSer.push("R₂");
+        if (!a3) brokenSer.push("R₃");
+        m.openReason =
+          "Seri terbuka (" +
+          brokenSer.join(", ") +
+          " putus). Arus berhenti (0 A), semua beban padam.";
+        if (brokenSer.length === 1) {
+          m.v1 = a1 ? 0 : V;
+          m.v2 = a2 ? 0 : V;
+          m.v3 = a3 ? 0 : V;
+        } else {
+          m.v1 = a1 ? 0 : null;
+          m.v2 = a2 ? 0 : null;
+          m.v3 = a3 ? 0 : null;
+        }
       }
-      acc += seg;
-    }
-    return pts[0];
-  }
-
-  function renderLampSvg(id, cx, cy, powerW, switchClosed) {
-    var ratio = switchClosed ? clamp(powerW / 18, 0, 1) : 0;
-    var haloOp = switchClosed ? (0.15 + ratio * 0.65).toFixed(2) : "0";
-    var fill = switchClosed
-      ? (ratio > 0.6 ? "#fde047" : (ratio > 0.25 ? "#fef08a" : "#fef9c3"))
-      : "#e2e8f0";
-    var stroke = switchClosed ? (ratio > 0.25 ? "#ca8a04" : "#94a3b8") : "#64748b";
-    return ''
-      + '<circle data-lamp-halo="' + id + '" cx="' + cx + '" cy="' + cy + '" r="' + (18 + ratio * 10).toFixed(1) + '" fill="#facc15" opacity="' + haloOp + '"/>'
-      + '<circle data-lamp-bulb="' + id + '" cx="' + cx + '" cy="' + cy + '" r="13" fill="' + fill + '" stroke="' + stroke + '" stroke-width="2.2"/>'
-      + '<path d="M ' + (cx - 5) + ' ' + (cy + 3) + ' Q ' + cx + ' ' + (cy - 7) + ' ' + (cx + 5) + ' ' + (cy + 3) + '" fill="none" stroke="' + (switchClosed ? "#b45309" : "#64748b") + '" stroke-width="1.8" stroke-linecap="round"/>';
-  }
-
-  function buildResistorGroup(key, cx, cy, vertical, label, lampX, lampY, valueOhm, powerW, voltageDrop, isSelected, switchClosed) {
-    var w = vertical ? 36 : 76;
-    var h = vertical ? 74 : 32;
-    var x = cx - w / 2;
-    var y = cy - h / 2;
-    var stroke = isSelected ? "#d97706" : "#b45309";
-    var fill = isSelected ? "#fde68a" : "#fef3c7";
-    var labelX = vertical ? cx : cx;
-    var labelY = vertical ? (cy - 54) : (cy + 35);
-    var subLabelX = vertical ? cx : cx;
-    var subLabelY = vertical ? (cy + 58) : (cy + 52);
-
-    if (state.mode === "seri" && key === "r3") {
-      labelX = cx - 32;
-      labelY = cy - 4;
-      subLabelX = cx - 32;
-      subLabelY = cy + 13;
-    }
-
-    var anchor = (state.mode === "seri" && key === "r3") ? "end" : "middle";
-
-    return ''
-      + '<g class="circuit-hotspot' + (isSelected ? " is-selected" : "") + '" data-probe-target="' + key + '" data-focus-key="svg-' + key + '" role="button" tabindex="0" aria-label="Pilih dan ukur ' + label + '">'
-      + renderLampSvg(key, lampX, lampY, powerW, switchClosed)
-      + '  <rect x="' + (x - 10) + '" y="' + (y - 10) + '" width="' + (w + 20) + '" height="' + (h + 20) + '" fill="transparent"/>'
-      + '  <rect data-res-box="' + key + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="6" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + (isSelected ? "3.4" : "2.6") + '"/>'
-      + '  <text x="' + cx + '" y="' + (cy + 5) + '" text-anchor="middle" font-size="13.5" font-weight="800" fill="#78350f">' + label + '</text>'
-      + '  <text data-res-val="' + key + '" x="' + labelX + '" y="' + labelY + '" text-anchor="' + anchor + '" font-size="12" font-weight="700" fill="#0f172a">' + label + ' = ' + valueOhm + ' &Omega;</text>'
-      + '  <text data-res-sub="' + key + '" x="' + subLabelX + '" y="' + subLabelY + '" text-anchor="' + anchor + '" font-size="11.5" font-weight="700" fill="#0369a1">' + fmt(voltageDrop, 2) + ' V</text>'
-      + '</g>';
-  }
-
-  function buildCircuitDiagram(m) {
-    var host = document.getElementById("circuit-svg-host");
-    if (!host) return;
-
-    var wireColor = m.overload ? "#b91c1c" : (m.switchClosed ? "#0f172a" : "#64748b");
-    var branches = buildBranchDefs(m);
-    activeBranches = branches;
-
-    /* Pastikan fase tersimpan & konsisten dengan getParticleSpeed() */
-    var initialParticleSvg = [];
-    for (var b = 0; b < branches.length; b++) {
-      var br = branches[b];
-      if (typeof branchPhases[br.id] !== "number") {
-        branchPhases[br.id] = 0;
+    } else if (s.topology === "parallel") {
+      var gSum = (a1 ? 1 / r1 : 0) + (a2 ? 1 / r2 : 0) + (a3 ? 1 / r3 : 0);
+      m.v1 = V;
+      m.v2 = V;
+      m.v3 = V;
+      if (gSum === 0) {
+        m.isOpenCircuit = true;
+        m.openReason = "Semua cabang paralel putus. Tidak ada arus mengalir.";
+      } else {
+        m.rTotal = 1 / gSum;
+        m.i1 = a1 ? V / r1 : 0;
+        m.i2 = a2 ? V / r2 : 0;
+        m.i3 = a3 ? V / r3 : 0;
+        m.iTotal = m.i1 + m.i2 + m.i3;
+        var brokenPar = [];
+        if (!a1) brokenPar.push("R₁");
+        if (!a2) brokenPar.push("R₂");
+        if (!a3) brokenPar.push("R₃");
+        if (brokenPar.length) {
+          m.openReason =
+            brokenPar.join(", ") +
+            " putus; cabang lain tetap menyala penuh pada " +
+            fmt(V, 0) +
+            " V.";
+        }
       }
-      var speed = getParticleSpeed(br.current);
-      /* Hitung offset awal pakai rumus kecepatan YANG SAMA dengan stepAnimation() */
-      var baseOffset = branchPhases[br.id] + (speed * 0.001);
-      var rDot = br.current > 6 ? 4.4 : 3.6;
-      for (var p = 0; p < br.count; p++) {
-        var pos = pointOnPolyline(br.points, baseOffset + (p / br.count));
-        initialParticleSvg.push(
-          '<circle class="flow-dot" data-branch="' + br.id + '" data-idx="' + p + '"'
-          + ' cx="' + pos[0].toFixed(1) + '" cy="' + pos[1].toFixed(1) + '"'
-          + ' r="' + rDot + '" fill="' + (m.overload ? "#dc2626" : br.color) + '"'
-          + ' opacity="' + (m.switchClosed && br.current > 0 ? "0.92" : "0") + '"/>'
+    } else {
+      if (!a1) {
+        m.isOpenCircuit = true;
+        m.openReason = "R₁ (jalur utama) putus; seluruh rangkaian terbuka.";
+        if (a2 || a3) {
+          m.v1 = V;
+          m.v2 = 0;
+          m.v3 = 0;
+        } else {
+          m.v1 = null;
+          m.v2 = null;
+          m.v3 = null;
+        }
+      } else {
+        var g23 = (a2 ? 1 / r2 : 0) + (a3 ? 1 / r3 : 0);
+        if (g23 === 0) {
+          m.isOpenCircuit = true;
+          m.openReason = "R₂ dan R₃ putus; arus jalur utama berhenti.";
+          m.v1 = 0;
+          m.v2 = V;
+          m.v3 = V;
+        } else {
+          m.rpMixed = 1 / g23;
+          m.rTotal = r1 + m.rpMixed;
+          m.iTotal = V / m.rTotal;
+          m.i1 = m.iTotal;
+          m.v1 = m.i1 * r1;
+          var v23 = V - m.v1;
+          m.v2 = v23;
+          m.v3 = v23;
+          m.i2 = a2 ? v23 / r2 : 0;
+          m.i3 = a3 ? v23 / r3 : 0;
+          if (!a2 && a3) {
+            m.openReason =
+              "R₂ putus: R₁ & R₃ menjadi seri murni (R_tot = " +
+              fmt(m.rTotal, 2) +
+              " Ω).";
+          } else if (a2 && !a3) {
+            m.openReason =
+              "R₃ putus: R₁ & R₂ menjadi seri murni (R_tot = " +
+              fmt(m.rTotal, 2) +
+              " Ω).";
+          }
+        }
+      }
+    }
+
+    m.p1 = a1 && m.v1 !== null ? m.v1 * m.i1 : 0;
+    m.p2 = a2 && m.v2 !== null ? m.v2 * m.i2 : 0;
+    m.p3 = a3 && m.v3 !== null ? m.v3 * m.i3 : 0;
+    m.pTotal = m.p1 + m.p2 + m.p3;
+
+    if (s.probeTarget === "1") {
+      m.probeLabel = s.loadType === "lamp" ? "Lampu L₁" : "Resistor R₁";
+      m.probeVoltage = m.v1;
+    } else if (s.probeTarget === "2") {
+      m.probeLabel = s.loadType === "lamp" ? "Lampu L₂" : "Resistor R₂";
+      m.probeVoltage = m.v2;
+    } else if (s.probeTarget === "3") {
+      m.probeLabel = s.loadType === "lamp" ? "Lampu L₃" : "Resistor R₃";
+      m.probeVoltage = m.v3;
+    } else {
+      m.probeLabel = "Sumber DC";
+      m.probeVoltage = V;
+    }
+
+    if (m.iTotal >= WARN_VERY_HIGH) {
+      m.warnLevel = 2;
+      m.warnText =
+        "Arus sangat tinggi (" +
+        fmt(m.iTotal, 2) +
+        " A ≥ 8 A)! Berisiko memutus sekering / panas berlebih.";
+    } else if (m.iTotal >= WARN_HIGH) {
+      m.warnLevel = 1;
+      m.warnText =
+        "Arus tinggi (" +
+        fmt(m.iTotal, 2) +
+        " A ≥ 4 A). Amati lonjakan daya disipasi total.";
+    }
+
+    if (m.pTotal > 0.0001) {
+      var prefix = s.loadType === "lamp" ? "L" : "R";
+      var subs = ["₁", "₂", "₃"];
+      var ps = [m.p1, m.p2, m.p3];
+      var maxP = Math.max(ps[0], ps[1], ps[2]);
+      var winners = [];
+      var k;
+      for (k = 0; k < 3; k++) {
+        if (ps[k] > 0 && Math.abs(ps[k] - maxP) < 0.02) {
+          winners.push(prefix + subs[k]);
+        }
+      }
+      m.brightestText =
+        winners.length === 3
+          ? "Semua sama (" + fmt(maxP, 1) + " W)"
+          : winners.join(" & ") + " (" + fmt(maxP, 1) + " W)";
+    } else {
+      m.brightestText = "Semua padam (0 W)";
+    }
+
+    return m;
+  }
+
+  function brightnessRatio(power) {
+    if (!power || power <= 0) return 0;
+    return Math.pow(Math.min(1, power / POWER_BRIGHT_REF), 0.52);
+  }
+
+  /* -------------------------------------------------------------------
+     KONTAINER DOM AMAN + PEMBERSIH TOMBOL DUPLIKAT LAMA DARI HTML
+     ------------------------------------------------------------------- */
+  function hideLegacyDuplicateControls(controlCol, keepSlot) {
+    if (!controlCol || !keepSlot) return;
+    var children = controlCol.children;
+    var i;
+    for (i = 0; i < children.length; i++) {
+      var child = children[i];
+      if (child === keepSlot) continue;
+      /* Sembunyikan sisa kontrol hardcoded di luar #sim-controls-slot */
+      if (
+        child.querySelector(
+          "[data-sim-action], [data-sim-topo], [data-sim-slider], [data-sim-preset], [data-sim-probe]"
+        ) ||
+        child.hasAttribute("data-sim-action") ||
+        /sim-action/i.test(child.className || "")
+      ) {
+        child.setAttribute("data-legacy-hidden", "1");
+        child.setAttribute("aria-hidden", "true");
+        child.style.display = "none";
+      }
+    }
+  }
+
+  function ensureWorkspaceStructure() {
+    var screen = document.querySelector('[data-screen="simulasi"]');
+    if (!screen) return false;
+
+    var layout = screen.querySelector(".sim-layout");
+    if (!layout) {
+      layout = document.createElement("div");
+      layout.className = "sim-layout";
+      screen.appendChild(layout);
+    }
+
+    var boardCol = layout.querySelector(".sim-board-col");
+    if (!boardCol) {
+      boardCol = document.createElement("div");
+      boardCol.className = "sim-board-col";
+      layout.insertBefore(boardCol, layout.firstChild);
+    }
+
+    var controlCol = layout.querySelector(".sim-control-col");
+    if (!controlCol) {
+      controlCol = document.createElement("aside");
+      controlCol.className = "sim-control-col";
+      controlCol.setAttribute("aria-label", "Panel kontrol simulasi");
+      layout.appendChild(controlCol);
+    }
+
+    var controlsSlot = document.getElementById("sim-controls-slot");
+    if (!controlsSlot) {
+      controlsSlot = document.createElement("div");
+      controlsSlot.id = "sim-controls-slot";
+      controlCol.appendChild(controlsSlot);
+    }
+
+    hideLegacyDuplicateControls(controlCol, controlsSlot);
+
+    if (!boardCol.getAttribute("data-sim-mounted")) {
+      boardCol.setAttribute("data-sim-mounted", "1");
+      boardCol.innerHTML = [
+        '<div id="sim-toolbar" class="sim-board-toolbar"></div>',
+        '<div class="sim-board-frame">',
+        '  <div class="circuit-canvas-wrap" role="region" aria-label="Papan simulasi rangkaian listrik interaktif"></div>',
+        '  <div class="sim-canvas-hint">Ketuk <strong>sakelar</strong>, <strong>beban (L/R)</strong>, <strong>sumber daya</strong>, atau tombol <strong>V</strong> untuk interaksi langsung</div>',
+        "</div>",
+        '<div id="sim-feedback-banner" role="status" aria-live="polite"></div>',
+        '<div class="sim-bottom-dock">',
+        '  <div id="sim-meters-slot"></div>',
+        '  <div id="sim-chart-slot"></div>',
+        "</div>"
+      ].join("\n");
+    }
+
+    return true;
+  }
+
+  /* -------------------------------------------------------------------
+     KOMPONEN SVG: MODE "KOMPONEN ASLI" & MODE "DIAGRAM SKEMA"
+     ------------------------------------------------------------------- */
+  function buildBindingNodeSvg(cx, cy, isDiagram) {
+    if (isDiagram) {
+      return '<circle cx="' + cx + '" cy="' + cy + '" r="4.8" fill="#0f172a"/>';
+    }
+    return (
+      '<circle cx="' +
+      cx +
+      '" cy="' +
+      cy +
+      '" r="6.2" fill="url(#sim-metal-grad)" stroke="#0f172a" stroke-width="1.4"/>' +
+      '<circle cx="' +
+      (cx - 1.5) +
+      '" cy="' +
+      (cy - 1.5) +
+      '" r="1.8" fill="#fef9c3" opacity="0.88"/>'
+    );
+  }
+
+  function buildWireSegmentSvg(d, role, isDiagram) {
+    if (isDiagram) {
+      return (
+        '<path d="' +
+        d +
+        '" fill="none" stroke="#0f172a" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>'
+      );
+    }
+    var outer = "#1e293b";
+    var inner = "#64748b";
+    if (role === "pos") {
+      outer = "#b91c1c";
+      inner = "#f87171";
+    } else if (role === "branch") {
+      outer = "#334155";
+      inner = "#94a3b8";
+    }
+    return (
+      '<path d="' +
+      d +
+      '" fill="none" stroke="rgba(15,23,42,0.16)" stroke-width="8.5" stroke-linejoin="round" stroke-linecap="round" transform="translate(0,2)"/>' +
+      '<path d="' +
+      d +
+      '" fill="none" stroke="' +
+      outer +
+      '" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="round"/>' +
+      '<path d="' +
+      d +
+      '" fill="none" stroke="' +
+      inner +
+      '" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" opacity="0.72"/>'
+    );
+  }
+
+  function buildSourceSvg(s, isDiagram) {
+    var srcProbed = s.probeTarget === "source";
+    var out = [];
+    out.push(
+      '<g class="svg-hotspot" data-sim-probe="source" role="button" tabindex="0" aria-label="Sumber tegangan DC ' +
+        s.voltage +
+        ' Volt. Ketuk untuk mengukur tegangan sumber." aria-pressed="' +
+        (srcProbed ? "true" : "false") +
+        '">'
+    );
+    out.push(
+      '<rect class="hotspot-ring" x="14" y="138" width="114" height="82" rx="12" fill="' +
+        (srcProbed ? "rgba(124,58,237,0.10)" : "transparent") +
+        '" stroke="' +
+        (srcProbed ? "#7c3aed" : "transparent") +
+        '" stroke-width="2" stroke-dasharray="5 3"/>'
+    );
+
+    if (isDiagram) {
+      /* Simbol baku baterai: garis panjang tipis (+), garis pendek tebal (−) */
+      out.push(
+        '<rect x="20" y="159" width="70" height="40" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>' +
+          '<text x="55" y="177" text-anchor="middle" fill="#0f172a" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13.5" font-weight="900">' +
+          s.voltage +
+          " V</text>" +
+          '<text x="55" y="191" text-anchor="middle" fill="#64748b" font-family="system-ui,sans-serif" font-size="9.5" font-weight="700">r = 0 Ω</text>' +
+          '<rect x="104" y="168" width="36" height="22" fill="#ffffff"/>' +
+          '<line x1="100" y1="168" x2="144" y2="168" stroke="#0f172a" stroke-width="2.8" stroke-linecap="round"/>' +
+          '<line x1="110" y1="186" x2="134" y2="186" stroke="#0f172a" stroke-width="5.6" stroke-linecap="round"/>' +
+          '<text x="149" y="172" fill="#b91c1c" font-family="system-ui,sans-serif" font-size="14" font-weight="900">+</text>' +
+          '<text x="149" y="193" fill="#334155" font-family="system-ui,sans-serif" font-size="15" font-weight="900">−</text>'
+      );
+    } else {
+      /* Unit Catu Daya DC realistis dengan layar LED & banana jack */
+      out.push(
+        '<rect x="19" y="146" width="84" height="68" rx="9" fill="rgba(15,23,42,0.18)"/>' +
+          '<rect x="18" y="143" width="84" height="68" rx="9" fill="url(#sim-bat-body)" stroke="#475569" stroke-width="1.6"/>' +
+          '<text x="60" y="157" text-anchor="middle" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="8.5" font-weight="800" letter-spacing="0.06em">DC SUPPLY</text>' +
+          '<rect x="27" y="162" width="66" height="25" rx="4" fill="#082f49" stroke="#38bdf8" stroke-width="1.3"/>' +
+          '<text x="60" y="179.5" text-anchor="middle" fill="#bae6fd" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13.5" font-weight="900">' +
+          s.voltage +
+          " V</text>" +
+          /* Kenop kecil & terminal jack merah (+) / hitam (−) */
+          '<circle cx="38" cy="199" r="5" fill="#64748b" stroke="#cbd5e1" stroke-width="1.1"/>' +
+          '<line x1="38" y1="199" x2="41" y2="195.5" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round"/>' +
+          '<text x="67" y="202" text-anchor="middle" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="8.5" font-weight="700">r = 0 Ω</text>' +
+          '<line x1="102" y1="152" x2="122" y2="152" stroke="#dc2626" stroke-width="4.5" stroke-linecap="round"/>' +
+          '<circle cx="102" cy="152" r="5" fill="#dc2626" stroke="#fecaca" stroke-width="1.3"/>' +
+          '<circle cx="122" cy="152" r="4.5" fill="#dc2626" stroke="#ffffff" stroke-width="1.4"/>' +
+          '<text x="132" y="156" fill="#dc2626" font-family="system-ui,sans-serif" font-size="14" font-weight="900">+</text>' +
+          '<line x1="102" y1="206" x2="122" y2="206" stroke="#0f172a" stroke-width="4.5" stroke-linecap="round"/>' +
+          '<circle cx="102" cy="206" r="5" fill="#1e293b" stroke="#94a3b8" stroke-width="1.3"/>' +
+          '<circle cx="122" cy="206" r="4.5" fill="#1e293b" stroke="#ffffff" stroke-width="1.4"/>' +
+          '<text x="132" y="211" fill="#334155" font-family="system-ui,sans-serif" font-size="15" font-weight="900">−</text>'
+      );
+    }
+
+    out.push("</g>");
+    return out.join("\n");
+  }
+
+  function buildAmmeterSvg(m, isDiagram) {
+    if (isDiagram) {
+      return (
+        '<g aria-label="Amperemeter arus total ' +
+        fmt(m.iTotal, 2) +
+        ' Ampere">' +
+        '<line x1="92" y1="114" x2="107" y2="114" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="3 2"/>' +
+        '<rect x="18" y="100" width="74" height="28" rx="6" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.5"/>' +
+        '<text x="55" y="118.5" text-anchor="middle" fill="#0f766e" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="900">' +
+        fmt(m.iTotal, 2) +
+        " A</text>" +
+        '<circle cx="122" cy="114" r="14.5" fill="#ffffff" stroke="#0f172a" stroke-width="2.6"/>' +
+        '<text x="122" y="119" text-anchor="middle" fill="#0f172a" font-family="system-ui,sans-serif" font-size="14" font-weight="900">A</text>' +
+        "</g>"
+      );
+    }
+    return (
+      '<g aria-label="Amperemeter arus total ' +
+      fmt(m.iTotal, 2) +
+      ' Ampere">' +
+      '<line x1="92" y1="114" x2="107" y2="114" stroke="#0f766e" stroke-width="2.5"/>' +
+      '<rect x="18" y="99" width="76" height="30" rx="7" fill="#0f766e" stroke="#115e59" stroke-width="1.6"/>' +
+      '<text x="56" y="118.5" text-anchor="middle" fill="#ffffff" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="900">' +
+      fmt(m.iTotal, 2) +
+      " A</text>" +
+      '<circle cx="122" cy="114" r="15" fill="#ccfbf1" stroke="#0f766e" stroke-width="2.8"/>' +
+      '<text x="122" y="119" text-anchor="middle" fill="#115e59" font-family="system-ui,sans-serif" font-size="14" font-weight="900">A</text>' +
+      "</g>"
+    );
+  }
+
+  function buildSwitchSvg(s, isDiagram) {
+    var swColor = s.mainSwitch ? "#059669" : "#dc2626";
+    var swLabel = s.mainSwitch ? "ON" : "OFF";
+    var out = [];
+
+    out.push(
+      '<g class="svg-hotspot" data-sim-toggle-switch role="button" tabindex="0" aria-label="Sakelar utama saat ini ' +
+        swLabel +
+        '. Ketuk untuk mengubah." aria-pressed="' +
+        (s.mainSwitch ? "true" : "false") +
+        '">' +
+        '<rect class="hotspot-ring" x="160" y="218" width="96" height="82" rx="12" fill="transparent"/>'
+    );
+
+    if (isDiagram) {
+      /* Simbol baku sakelar S */
+      out.push('<rect x="180" y="242" width="56" height="16" fill="#ffffff"/>');
+      out.push(
+        '<circle cx="180" cy="250" r="4.5" fill="#ffffff" stroke="#0f172a" stroke-width="2.4"/>' +
+          '<circle cx="236" cy="250" r="4.5" fill="#ffffff" stroke="#0f172a" stroke-width="2.4"/>'
+      );
+      if (s.mainSwitch) {
+        out.push(
+          '<line x1="184" y1="250" x2="232" y2="250" stroke="#059669" stroke-width="3.2" stroke-linecap="round"/>'
+        );
+      } else {
+        out.push(
+          '<line x1="183" y1="248" x2="228" y2="226" stroke="#dc2626" stroke-width="3.2" stroke-linecap="round"/>'
+        );
+      }
+      out.push(
+        '<text x="208" y="284" text-anchor="middle" fill="' +
+          swColor +
+          '" font-family="system-ui,sans-serif" font-size="11.5" font-weight="900">S : ' +
+          swLabel +
+          "</text>"
+      );
+    } else {
+      /* Sakelar pisau (knife switch) lab */
+      out.push(
+        '<rect x="170" y="242" width="76" height="17" rx="4" fill="#cbd5e1" stroke="#64748b" stroke-width="1.3"/>' +
+          '<circle cx="180" cy="250" r="5.5" fill="url(#sim-metal-grad)" stroke="#0f172a" stroke-width="1.3"/>' +
+          '<circle cx="236" cy="250" r="5.5" fill="url(#sim-metal-grad)" stroke="#0f172a" stroke-width="1.3"/>'
+      );
+      if (s.mainSwitch) {
+        out.push(
+          '<line x1="180" y1="250" x2="236" y2="250" stroke="#059669" stroke-width="4.8" stroke-linecap="round"/>' +
+            '<rect x="200" y="239" width="16" height="9" rx="3" fill="#047857" stroke="#064e3b" stroke-width="1"/>'
+        );
+      } else {
+        out.push(
+          '<line x1="180" y1="250" x2="227" y2="225" stroke="#dc2626" stroke-width="4.8" stroke-linecap="round"/>' +
+            '<circle cx="230" cy="224" r="5.5" fill="#dc2626" stroke="#ffffff" stroke-width="1.3"/>'
+        );
+      }
+      out.push(
+        '<rect x="164" y="269" width="88" height="24" rx="12" fill="' +
+          (s.mainSwitch ? "#dcfce7" : "#fee2e2") +
+          '" stroke="' +
+          swColor +
+          '" stroke-width="1.6"/>' +
+          '<text x="208" y="285" text-anchor="middle" fill="' +
+          swColor +
+          '" font-family="system-ui,sans-serif" font-size="11" font-weight="900">SAKELAR: ' +
+          swLabel +
+          "</text>"
+      );
+    }
+
+    out.push("</g>");
+    return out.join("\n");
+  }
+
+  function buildLoadSymbolSvg(opts) {
+    var idx = opts.idx;
+    var x = opts.x;
+    var y = opts.y;
+    var vertical = Boolean(opts.vertical);
+    var active = opts.active;
+    var power = opts.power;
+    var current = opts.current;
+    var resistance = opts.resistance;
+    var voltage = opts.voltage;
+    var isDiagram = opts.isDiagram;
+    var isLamp = simState.loadType === "lamp";
+    var isProbed = simState.probeTarget === String(idx);
+    var sub = idx === 1 ? "1" : idx === 2 ? "2" : "3";
+    var code = (isLamp ? "L" : "R") + sub;
+    var bright = active && simState.mainSwitch ? brightnessRatio(power) : 0;
+
+    var ariaText =
+      (isLamp ? "Lampu L" : "Resistor R") +
+      idx +
+      " (" +
+      resistance +
+      " Ohm), " +
+      (active ? "terhubung" : "putus") +
+      ". Ketuk untuk " +
+      (active ? "memutus" : "menyambung") +
+      ".";
+
+    var out = [];
+    out.push(
+      '<g class="svg-hotspot" data-sim-toggle-load="' +
+        idx +
+        '" role="button" tabindex="0" aria-label="' +
+        esc(ariaText) +
+        '" aria-pressed="' +
+        (active ? "false" : "true") +
+        '">'
+    );
+
+    out.push(
+      '<rect class="hotspot-ring" x="' +
+        (x - 32) +
+        '" y="' +
+        (y - 30) +
+        '" width="64" height="60" rx="12" fill="' +
+        (isProbed ? "rgba(124,58,237,0.10)" : "rgba(255,255,255,0.01)") +
+        '" stroke="' +
+        (isProbed ? "#7c3aed" : "transparent") +
+        '" stroke-width="2" stroke-dasharray="' +
+        (isProbed ? "5 3" : "none") +
+        '"/>'
+    );
+
+    if (isLamp) {
+      if (bright > 0.02) {
+        var glowR = Math.round((isDiagram ? 22 : 26) + bright * (isDiagram ? 16 : 30));
+        var glowOp = (isDiagram ? 0.2 + bright * 0.4 : 0.32 + bright * 0.62).toFixed(2);
+        out.push(
+          '<circle cx="' +
+            x +
+            '" cy="' +
+            y +
+            '" r="' +
+            glowR +
+            '" fill="url(#sim-bulb-glow)" opacity="' +
+            glowOp +
+            '"/>'
+        );
+      }
+
+      if (isDiagram) {
+        /* Simbol baku lampu: lingkaran dengan tanda silang X */
+        var dFill = bright > 0.5 ? "#fef08a" : bright > 0.05 ? "#fef3c7" : "#ffffff";
+        var dStroke = active ? "#0f172a" : "#dc2626";
+        out.push(
+          '<circle cx="' +
+            x +
+            '" cy="' +
+            y +
+            '" r="17" fill="' +
+            dFill +
+            '" stroke="' +
+            dStroke +
+            '" stroke-width="2.6"' +
+            (active ? "" : ' stroke-dasharray="5 3"') +
+            "/>" +
+            '<path d="M ' +
+            (x - 12) +
+            " " +
+            (y - 12) +
+            " L " +
+            (x + 12) +
+            " " +
+            (y + 12) +
+            " M " +
+            (x + 12) +
+            " " +
+            (y - 12) +
+            " L " +
+            (x - 12) +
+            " " +
+            (y + 12) +
+            '" stroke="' +
+            dStroke +
+            '" stroke-width="2.4" stroke-linecap="round"/>'
+        );
+      } else {
+        /* Bohlam kaca realistis berfitting logam + sinar cahaya */
+        if (bright >= 0.22) {
+          var ri;
+          for (ri = 0; ri < 8; ri++) {
+            var ang = (ri * Math.PI * 2) / 8;
+            var rOut = Math.round(25 + bright * 12);
+            out.push(
+              '<line x1="' +
+                (x + Math.cos(ang) * 21.5).toFixed(1) +
+                '" y1="' +
+                (y + Math.sin(ang) * 21.5).toFixed(1) +
+                '" x2="' +
+                (x + Math.cos(ang) * rOut).toFixed(1) +
+                '" y2="' +
+                (y + Math.sin(ang) * rOut).toFixed(1) +
+                '" stroke="#f59e0b" stroke-width="2.4" stroke-linecap="round" opacity="' +
+                Math.min(0.95, 0.35 + bright * 0.6).toFixed(2) +
+                '"/>'
+            );
+          }
+        }
+
+        out.push(
+          '<circle cx="' +
+            x +
+            '" cy="' +
+            y +
+            '" r="20.5" fill="#94a3b8" stroke="#475569" stroke-width="1.4"/>' +
+            '<circle cx="' +
+            x +
+            '" cy="' +
+            y +
+            '" r="18" fill="#e2e8f0" stroke="#64748b" stroke-width="1"/>'
+        );
+
+        var bulbFill = "#f1f5f9";
+        var bulbStroke = active ? "#64748b" : "#dc2626";
+        var filStroke = active ? "#475569" : "#dc2626";
+        if (bright > 0.72) {
+          bulbFill = "#fef08a";
+          bulbStroke = "#ca8a04";
+          filStroke = "#fffbeb";
+        } else if (bright > 0.32) {
+          bulbFill = "#fde68a";
+          bulbStroke = "#d97706";
+          filStroke = "#b45309";
+        } else if (bright > 0.02) {
+          bulbFill = "#fed7aa";
+          bulbStroke = "#c2410c";
+          filStroke = "#9a3412";
+        }
+
+        out.push(
+          '<circle cx="' +
+            x +
+            '" cy="' +
+            y +
+            '" r="16" fill="' +
+            bulbFill +
+            '" stroke="' +
+            bulbStroke +
+            '" stroke-width="2.2"/>' +
+            '<ellipse cx="' +
+            (x - 5.5) +
+            '" cy="' +
+            (y - 6.5) +
+            '" rx="5" ry="2.8" transform="rotate(-35 ' +
+            (x - 5.5) +
+            " " +
+            (y - 6.5) +
+            ')" fill="#ffffff" opacity="0.78"/>'
+        );
+
+        if (active) {
+          out.push(
+            '<path d="M ' +
+              (x - 9) +
+              " " +
+              (y + 4) +
+              " L " +
+              (x - 5) +
+              " " +
+              (y - 6) +
+              " L " +
+              x +
+              " " +
+              (y + 5) +
+              " L " +
+              (x + 5) +
+              " " +
+              (y - 6) +
+              " L " +
+              (x + 9) +
+              " " +
+              (y + 4) +
+              '" fill="none" stroke="' +
+              filStroke +
+              '" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>'
+          );
+        } else {
+          out.push(
+            '<path d="M ' +
+              (x - 8) +
+              " " +
+              (y - 8) +
+              " L " +
+              (x + 8) +
+              " " +
+              (y + 8) +
+              " M " +
+              (x + 8) +
+              " " +
+              (y - 8) +
+              " L " +
+              (x - 8) +
+              " " +
+              (y + 8) +
+              '" stroke="#dc2626" stroke-width="3.2" stroke-linecap="round"/>'
+          );
+        }
+      }
+    } else if (isDiagram) {
+      /* Simbol baku resistor zig-zag IEEE / Fisika */
+      var rStroke = active ? "#0369a1" : "#dc2626";
+      if (vertical) {
+        out.push('<rect x="' + (x - 13) + '" y="' + (y - 26) + '" width="26" height="52" fill="#ffffff"/>');
+        if (active) {
+          out.push(
+            '<polyline points="' +
+              x + "," + (y - 26) + " " +
+              x + "," + (y - 20) + " " +
+              (x - 10) + "," + (y - 14) + " " +
+              (x + 10) + "," + (y - 6) + " " +
+              (x - 10) + "," + (y + 2) + " " +
+              (x + 10) + "," + (y + 10) + " " +
+              (x - 10) + "," + (y + 18) + " " +
+              x + "," + (y + 22) + " " +
+              x + "," + (y + 26) +
+              '" fill="none" stroke="' + rStroke + '" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>'
+          );
+        } else {
+          out.push(
+            '<rect x="' + (x - 13) + '" y="' + (y - 16) + '" width="26" height="32" rx="4" fill="#fef2f2" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 3"/>' +
+              '<path d="M ' + (x - 7) + " " + (y - 7) + " L " + (x + 7) + " " + (y + 7) + " M " + (x + 7) + " " + (y - 7) + " L " + (x - 7) + " " + (y + 7) + '" stroke="#dc2626" stroke-width="2.8" stroke-linecap="round"/>'
+          );
+        }
+      } else {
+        out.push('<rect x="' + (x - 26) + '" y="' + (y - 13) + '" width="52" height="26" fill="#ffffff"/>');
+        if (active) {
+          out.push(
+            '<polyline points="' +
+              (x - 26) + "," + y + " " +
+              (x - 20) + "," + y + " " +
+              (x - 14) + "," + (y - 10) + " " +
+              (x - 6) + "," + (y + 10) + " " +
+              (x + 2) + "," + (y - 10) + " " +
+              (x + 10) + "," + (y + 10) + " " +
+              (x + 18) + "," + (y - 10) + " " +
+              (x + 22) + "," + y + " " +
+              (x + 26) + "," + y +
+              '" fill="none" stroke="' + rStroke + '" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>'
+          );
+        } else {
+          out.push(
+            '<rect x="' + (x - 16) + '" y="' + (y - 13) + '" width="32" height="26" rx="4" fill="#fef2f2" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 3"/>' +
+              '<path d="M ' + (x - 7) + " " + (y - 7) + " L " + (x + 7) + " " + (y + 7) + " M " + (x + 7) + " " + (y - 7) + " L " + (x - 7) + " " + (y + 7) + '" stroke="#dc2626" stroke-width="2.8" stroke-linecap="round"/>'
+          );
+        }
+      }
+    } else {
+      /* Resistor keramik realistis 4 gelang kode warna Ω */
+      var bands = getResistorBands(resistance);
+      if (vertical) {
+        out.push(
+          '<line x1="' + x + '" y1="' + (y - 29) + '" x2="' + x + '" y2="' + (y + 29) + '" stroke="' + (active ? "#94a3b8" : "#dc2626") + '" stroke-width="4.5" stroke-linecap="round"/>'
+        );
+        if (active) {
+          out.push(
+            '<rect x="' + (x - 13) + '" y="' + (y - 23) + '" width="26" height="46" rx="9" fill="url(#sim-res-v)" stroke="#92400e" stroke-width="1.8"/>' +
+              '<rect x="' + (x - 12) + '" y="' + (y - 16) + '" width="24" height="4.5" fill="' + bands[0] + '"/>' +
+              '<rect x="' + (x - 12) + '" y="' + (y - 7.5) + '" width="24" height="4.5" fill="' + bands[1] + '"/>' +
+              '<rect x="' + (x - 12) + '" y="' + (y + 1) + '" width="24" height="4.5" fill="' + bands[2] + '"/>' +
+              '<rect x="' + (x - 12) + '" y="' + (y + 11.5) + '" width="24" height="4" fill="' + bands[3] + '"/>' +
+              '<rect x="' + (x - 9) + '" y="' + (y - 20) + '" width="4" height="40" rx="2" fill="#ffffff" opacity="0.34"/>'
+          );
+        } else {
+          out.push(
+            '<rect x="' + (x - 14) + '" y="' + (y - 16) + '" width="28" height="32" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 3"/>' +
+              '<path d="M ' + (x - 8) + " " + (y - 8) + " L " + (x + 8) + " " + (y + 8) + " M " + (x + 8) + " " + (y - 8) + " L " + (x - 8) + " " + (y + 8) + '" stroke="#dc2626" stroke-width="3" stroke-linecap="round"/>'
+          );
+        }
+      } else {
+        out.push(
+          '<line x1="' + (x - 29) + '" y1="' + y + '" x2="' + (x + 29) + '" y2="' + y + '" stroke="' + (active ? "#94a3b8" : "#dc2626") + '" stroke-width="4.5" stroke-linecap="round"/>'
+        );
+        if (active) {
+          out.push(
+            '<rect x="' + (x - 23) + '" y="' + (y - 13) + '" width="46" height="26" rx="9" fill="url(#sim-res-h)" stroke="#92400e" stroke-width="1.8"/>' +
+              '<rect x="' + (x - 16) + '" y="' + (y - 12) + '" width="4.5" height="24" fill="' + bands[0] + '"/>' +
+              '<rect x="' + (x - 7.5) + '" y="' + (y - 12) + '" width="4.5" height="24" fill="' + bands[1] + '"/>' +
+              '<rect x="' + (x + 1) + '" y="' + (y - 12) + '" width="4.5" height="24" fill="' + bands[2] + '"/>' +
+              '<rect x="' + (x + 11.5) + '" y="' + (y - 12) + '" width="4" height="24" fill="' + bands[3] + '"/>' +
+              '<rect x="' + (x - 20) + '" y="' + (y - 9) + '" width="40" height="4" rx="2" fill="#ffffff" opacity="0.34"/>'
+          );
+        } else {
+          out.push(
+            '<rect x="' + (x - 16) + '" y="' + (y - 14) + '" width="32" height="28" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 3"/>' +
+              '<path d="M ' + (x - 8) + " " + (y - 8) + " L " + (x + 8) + " " + (y + 8) + " M " + (x + 8) + " " + (y - 8) + " L " + (x - 8) + " " + (y + 8) + '" stroke="#dc2626" stroke-width="3" stroke-linecap="round"/>'
+          );
+        }
+      }
+    }
+
+    /* Label & nilai pembacaan terukur bebas tabrakan */
+    if (!vertical) {
+      out.push(
+        '<text x="' +
+          x +
+          '" y="' +
+          (y - 25) +
+          '" text-anchor="middle" fill="#0f172a" font-family="system-ui,sans-serif" font-size="13" font-weight="800">' +
+          (isLamp ? "L" : "R") +
+          '<tspan dy="3" font-size="10">' +
+          sub +
+          '</tspan><tspan dy="-3" fill="#0369a1"> ' +
+          resistance +
+          " Ω</tspan></text>"
+      );
+      if (active) {
+        out.push(
+          '<rect x="' + (x - 54) + '" y="' + (y + 24) + '" width="108" height="36" rx="7" fill="#ffffff" fill-opacity="0.94" stroke="#e2e8f0" stroke-width="1"/>' +
+            '<text x="' + x + '" y="' + (y + 39) + '" text-anchor="middle" fill="#0f766e" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5" font-weight="800">' +
+            fmt(current, 2) + " A · " + fmt(power, 1) + " W</text>" +
+            '<text x="' + x + '" y="' + (y + 53) + '" text-anchor="middle" fill="#6d28d9" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="800">' +
+            (voltage === null ? "V = —" : fmt(voltage, 2) + " V") + "</text>"
+        );
+      } else {
+        out.push(
+          '<rect x="' + (x - 42) + '" y="' + (y + 26) + '" width="84" height="23" rx="6" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.2"/>' +
+            '<text x="' + x + '" y="' + (y + 41.5) + '" text-anchor="middle" fill="#b91c1c" font-family="system-ui,sans-serif" font-size="11" font-weight="900">PUTUS</text>'
+        );
+      }
+    } else {
+      var lx = x + 26;
+      out.push(
+        '<text x="' + lx + '" y="' + (y - 18) + '" text-anchor="start" fill="#0f172a" font-family="system-ui,sans-serif" font-size="13" font-weight="800">' +
+          (isLamp ? "L" : "R") +
+          '<tspan dy="3" font-size="10">' +
+          sub +
+          '</tspan><tspan dy="-3" fill="#0369a1"> ' +
+          resistance +
+          " Ω</tspan></text>"
+      );
+      if (active) {
+        out.push(
+          '<rect x="' + (lx - 4) + '" y="' + (y - 9) + '" width="74" height="48" rx="7" fill="#ffffff" fill-opacity="0.94" stroke="#e2e8f0" stroke-width="1"/>' +
+            '<text x="' + lx + '" y="' + (y + 6) + '" text-anchor="start" fill="#0f766e" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5" font-weight="800">' +
+            fmt(current, 2) + " A</text>" +
+            '<text x="' + lx + '" y="' + (y + 20.5) + '" text-anchor="start" fill="#b45309" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5" font-weight="800">' +
+            fmt(power, 1) + " W</text>" +
+            '<text x="' + lx + '" y="' + (y + 34.5) + '" text-anchor="start" fill="#6d28d9" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="800">' +
+            (voltage === null ? "V = —" : fmt(voltage, 2) + " V") + "</text>"
+        );
+      } else {
+        out.push(
+          '<rect x="' + (lx - 3) + '" y="' + (y - 4) + '" width="62" height="23" rx="6" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.2"/>' +
+            '<text x="' + (lx + 28) + '" y="' + (y + 11.5) + '" text-anchor="middle" fill="#b91c1c" font-family="system-ui,sans-serif" font-size="10.5" font-weight="900">PUTUS</text>'
         );
       }
     }
 
-    /* Kawat statis sesuai mode */
-    var wiresSvg = "";
-    if (m.mode === "seri") {
-      wiresSvg = ''
-        + '<polyline data-wire="1" points="96,158 96,92 164,92" fill="none" stroke="' + wireColor + '" stroke-width="3.6" stroke-linecap="round"/>'
-        + '<line data-wire="1" x1="208" y1="92" x2="272" y2="92" stroke="' + wireColor + '" stroke-width="3.6"/>'
-        + '<line data-wire="1" x1="348" y1="92" x2="404" y2="92" stroke="' + wireColor + '" stroke-width="3.6"/>'
-        + '<polyline data-wire="1" points="480,92 544,92 544,153" fill="none" stroke="' + wireColor + '" stroke-width="3.6" stroke-linecap="round"/>'
-        + '<polyline data-wire="1" points="544,227 544,286 206,286" fill="none" stroke="' + wireColor + '" stroke-width="3.6" stroke-linecap="round"/>'
-        + '<polyline data-wire="1" points="136,286 96,286 96,220" fill="none" stroke="' + wireColor + '" stroke-width="3.6" stroke-linecap="round"/>';
-    } else if (m.mode === "paralel") {
-      wiresSvg = ''
-        + '<polyline data-wire="1" points="96,158 96,92 164,92" fill="none" stroke="' + wireColor + '" stroke-width="3.6" stroke-linecap="round"/>'
-        + '<line data-wire="1" x1="208" y1="92" x2="530" y2="92" stroke="' + wireColor + '" stroke-width="3.6"/>'
-        + '<line data-wire="1" x1="266" y1="92" x2="266" y2="152" stroke="' + wireColor + '" stroke-width="3.2"/>'
-        + '<line data-wire="1" x1="266" y1="226" x2="266" y2="286" stroke="' + wireColor + '" stroke-width="3.2"/>'
-        + '<line data-wire="1" x1="398" y1="92" x2="398" y2="152" stroke="' + wireColor + '" stroke-width="3.2"/>'
-        + '<line data-wire="1" x1="398" y1="226" x2="398" y2="286" stroke="' + wireColor + '" stroke-width="3.2"/>'
-        + '<line data-wire="1" x1="530" y1="92" x2="530" y2="152" stroke="' + wireColor + '" stroke-width="3.2"/>'
-        + '<line data-wire="1" x1="530" y1="226" x2="530" y2="286" stroke="' + wireColor + '" stroke-width="3.2"/>'
-        + '<line data-wire="1" x1="530" y1="286" x2="206" y2="286" stroke="' + wireColor + '" stroke-width="3.6"/>'
-        + '<polyline data-wire="1" points="136,286 96,286 96,220" fill="none" stroke="' + wireColor + '" stroke-width="3.6" stroke-linecap="round"/>'
-        + '<circle cx="266" cy="92" r="4.5" fill="#0f766e"/><circle cx="398" cy="92" r="4.5" fill="#0f766e"/><circle cx="530" cy="92" r="4.5" fill="#0f766e"/>'
-        + '<circle cx="266" cy="286" r="4.5" fill="#0f766e"/><circle cx="398" cy="286" r="4.5" fill="#0f766e"/><circle cx="530" cy="286" r="4.5" fill="#0f766e"/>';
+    out.push("</g>");
+
+    /* Tombol Probe Voltmeter (V) */
+    var px = vertical ? x - 34 : x;
+    var py = vertical ? y : y - 55;
+    out.push(
+      '<g class="svg-hotspot" data-sim-probe="' +
+        idx +
+        '" role="button" tabindex="0" aria-label="Ukur tegangan pada ' +
+        esc(code) +
+        '" aria-pressed="' +
+        (isProbed ? "true" : "false") +
+        '">' +
+        '<circle class="hotspot-ring" cx="' + px + '" cy="' + py + '" r="15.5" fill="transparent"/>' +
+        '<circle cx="' + px + '" cy="' + py + '" r="12.5" fill="' + (isProbed ? "#7c3aed" : "#ffffff") + '" stroke="#7c3aed" stroke-width="2.2"/>' +
+        '<text x="' + px + '" y="' + (py + 4) + '" text-anchor="middle" fill="' + (isProbed ? "#ffffff" : "#6d28d9") + '" font-family="system-ui,sans-serif" font-size="11.5" font-weight="900">V</text>' +
+        "</g>"
+    );
+
+    return out.join("\n");
+  }
+
+  function buildTrackDefs(s, m) {
+    var tracks = [];
+    if (!s.mainSwitch) return tracks;
+
+    if (s.topology === "series") {
+      if (m.iTotal > 0) {
+        tracks.push({
+          pts: [
+            [122, 152],
+            [122, 92],
+            [678, 92],
+            [678, 250],
+            [122, 250],
+            [122, 206]
+          ],
+          current: m.iTotal,
+          count: 16
+        });
+      }
+    } else if (s.topology === "parallel") {
+      if (m.iTotal > 0) {
+        tracks.push({ pts: [[122, 152], [122, 92], [278, 92]], current: m.iTotal, count: 5 });
+        tracks.push({ pts: [[278, 250], [122, 250], [122, 206]], current: m.iTotal, count: 5 });
+      }
+      if (m.i2 + m.i3 > 0) {
+        tracks.push({ pts: [[278, 92], [444, 92]], current: m.i2 + m.i3, count: 4 });
+        tracks.push({ pts: [[444, 250], [278, 250]], current: m.i2 + m.i3, count: 4 });
+      }
+      if (m.i3 > 0) {
+        tracks.push({
+          pts: [[444, 92], [610, 92], [610, 250], [444, 250]],
+          current: m.i3,
+          count: 8
+        });
+      }
+      if (m.i1 > 0) tracks.push({ pts: [[278, 92], [278, 250]], current: m.i1, count: 4 });
+      if (m.i2 > 0) tracks.push({ pts: [[444, 92], [444, 250]], current: m.i2, count: 4 });
     } else {
-      wiresSvg = ''
-        + '<rect x="378" y="64" width="234" height="240" rx="12" fill="#ecfeff" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,5"/>'
-        + '<text x="495" y="320" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f766e">Blok Paralel: Rp = ' + fmt(m.rParallel, 2) + ' &Omega;</text>'
-        + '<polyline data-wire="1" points="96,158 96,92 164,92" fill="none" stroke="' + wireColor + '" stroke-width="3.6" stroke-linecap="round"/>'
-        + '<line data-wire="1" x1="208" y1="92" x2="252" y2="92" stroke="' + wireColor + '" stroke-width="3.6"/>'
-        + '<line data-wire="1" x1="328" y1="92" x2="536" y2="92" stroke="' + wireColor + '" stroke-width="3.6"/>'
-        + '<line data-wire="1" x1="416" y1="92" x2="416" y2="152" stroke="' + wireColor + '" stroke-width="3.2"/>'
-        + '<line data-wire="1" x1="416" y1="226" x2="416" y2="286" stroke="' + wireColor + '" stroke-width="3.2"/>'
-        + '<line data-wire="1" x1="536" y1="92" x2="536" y2="152" stroke="' + wireColor + '" stroke-width="3.2"/>'
-        + '<line data-wire="1" x1="536" y1="226" x2="536" y2="286" stroke="' + wireColor + '" stroke-width="3.2"/>'
-        + '<line data-wire="1" x1="536" y1="286" x2="206" y2="286" stroke="' + wireColor + '" stroke-width="3.6"/>'
-        + '<polyline data-wire="1" points="136,286 96,286 96,220" fill="none" stroke="' + wireColor + '" stroke-width="3.6" stroke-linecap="round"/>'
-        + '<circle cx="416" cy="92" r="4.5" fill="#0f766e"/><circle cx="536" cy="92" r="4.5" fill="#0f766e"/>'
-        + '<circle cx="416" cy="286" r="4.5" fill="#0f766e"/><circle cx="536" cy="286" r="4.5" fill="#0f766e"/>';
+      if (m.iTotal > 0) {
+        tracks.push({ pts: [[122, 152], [122, 92], [420, 92]], current: m.iTotal, count: 8 });
+        tracks.push({ pts: [[420, 250], [122, 250], [122, 206]], current: m.iTotal, count: 8 });
+      }
+      if (m.i2 > 0) tracks.push({ pts: [[420, 92], [420, 250]], current: m.i2, count: 4 });
+      if (m.i3 > 0) {
+        tracks.push({
+          pts: [[420, 92], [606, 92], [606, 250], [420, 250]],
+          current: m.i3,
+          count: 9
+        });
+      }
     }
 
-    /* Resistor sesuai mode */
-    var resistorsSvg = "";
-    if (m.mode === "seri") {
-      resistorsSvg = buildResistorGroup("r1", 310, 92, false, "R1", 310, 44, m.r1, m.p1, m.v1, state.probeTarget === "r1", m.switchClosed)
-        + buildResistorGroup("r2", 442, 92, false, "R2", 442, 44, m.r2, m.p2, m.v2, state.probeTarget === "r2", m.switchClosed)
-        + buildResistorGroup("r3", 544, 190, true, "R3", 594, 190, m.r3, m.p3, m.v3, state.probeTarget === "r3", m.switchClosed);
-    } else if (m.mode === "paralel") {
-      resistorsSvg = buildResistorGroup("r1", 266, 189, true, "R1", 304, 189, m.r1, m.p1, m.i1, state.probeTarget === "r1", m.switchClosed)
-        + buildResistorGroup("r2", 398, 189, true, "R2", 436, 189, m.r2, m.p2, m.i2, state.probeTarget === "r2", m.switchClosed)
-        + buildResistorGroup("r3", 530, 189, true, "R3", 568, 189, m.r3, m.p3, m.i3, state.probeTarget === "r3", m.switchClosed);
+    return tracks;
+  }
+
+  function pointOnPolyline(pts, lengths, totalLen, frac) {
+    var d = Math.max(0, Math.min(1, frac)) * totalLen;
+    var acc = 0;
+    var i;
+    for (i = 0; i < lengths.length; i++) {
+      var segLen = lengths[i];
+      if (acc + segLen >= d || i === lengths.length - 1) {
+        var localT = segLen > 0 ? (d - acc) / segLen : 0;
+        var a = pts[i];
+        var b = pts[i + 1];
+        return [a[0] + (b[0] - a[0]) * localT, a[1] + (b[1] - a[1]) * localT];
+      }
+      acc += segLen;
+    }
+    return pts[0];
+  }
+
+  function buildCircuitDiagram(s, m) {
+    var wrap = document.querySelector(".circuit-canvas-wrap");
+    if (!wrap) return;
+
+    var isDiagram = s.viewMode === "diagram";
+    var isElectron = s.flowMode === "electron";
+    var dotColor = isElectron ? "#7c3aed" : "#0ea5e9";
+    var tracks = buildTrackDefs(s, m);
+
+    var focusedSelector = null;
+    var activeEl = document.activeElement;
+    if (activeEl && wrap.contains(activeEl)) {
+      if (activeEl.hasAttribute("data-sim-toggle-switch")) {
+        focusedSelector = "[data-sim-toggle-switch]";
+      } else if (activeEl.hasAttribute("data-sim-toggle-load")) {
+        focusedSelector = '[data-sim-toggle-load="' + activeEl.getAttribute("data-sim-toggle-load") + '"]';
+      } else if (activeEl.hasAttribute("data-sim-probe")) {
+        focusedSelector = '[data-sim-probe="' + activeEl.getAttribute("data-sim-probe") + '"]';
+      }
+    }
+
+    var svg = [];
+    svg.push(
+      '<svg class="sim-board-svg" viewBox="0 0 740 330" preserveAspectRatio="xMidYMid meet" role="img" aria-label="' +
+        esc((isDiagram ? "Diagram skema" : "Papan komponen asli") + " rangkaian " + topologyLabel(s.topology)) +
+        '">'
+    );
+    svg.push(
+      "<defs>" +
+        '<linearGradient id="sim-board-real" x1="0%" y1="0%" x2="0%" y2="100%">' +
+        '<stop offset="0%" stop-color="#f9f7f2"/>' +
+        '<stop offset="100%" stop-color="#eef2f6"/>' +
+        "</linearGradient>" +
+        '<linearGradient id="sim-bat-body" x1="0%" y1="0%" x2="0%" y2="100%">' +
+        '<stop offset="0%" stop-color="#334155"/>' +
+        '<stop offset="100%" stop-color="#0f172a"/>' +
+        "</linearGradient>" +
+        '<linearGradient id="sim-metal-grad" x1="0%" y1="0%" x2="100%" y2="100%">' +
+        '<stop offset="0%" stop-color="#fde047"/>' +
+        '<stop offset="60%" stop-color="#d97706"/>' +
+        '<stop offset="100%" stop-color="#92400e"/>' +
+        "</linearGradient>" +
+        '<linearGradient id="sim-res-h" x1="0%" y1="0%" x2="0%" y2="100%">' +
+        '<stop offset="0%" stop-color="#fef3c7"/>' +
+        '<stop offset="45%" stop-color="#e5c799"/>' +
+        '<stop offset="100%" stop-color="#c49a6c"/>' +
+        "</linearGradient>" +
+        '<linearGradient id="sim-res-v" x1="0%" y1="0%" x2="100%" y2="0%">' +
+        '<stop offset="0%" stop-color="#fef3c7"/>' +
+        '<stop offset="45%" stop-color="#e5c799"/>' +
+        '<stop offset="100%" stop-color="#c49a6c"/>' +
+        "</linearGradient>" +
+        '<radialGradient id="sim-bulb-glow" cx="50%" cy="50%" r="50%">' +
+        '<stop offset="0%" stop-color="#fef08a" stop-opacity="0.98"/>' +
+        '<stop offset="55%" stop-color="#fbbf24" stop-opacity="0.48"/>' +
+        '<stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>' +
+        "</radialGradient>" +
+        '<pattern id="sim-grid-real" width="20" height="20" patternUnits="userSpaceOnUse">' +
+        '<path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(100,116,139,0.12)" stroke-width="1"/>' +
+        "</pattern>" +
+        '<pattern id="sim-grid-diag" width="20" height="20" patternUnits="userSpaceOnUse">' +
+        '<path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(14,165,233,0.13)" stroke-width="1"/>' +
+        "</pattern>" +
+        "</defs>"
+    );
+
+    /* Latar papan praktikum vs kertas skematik */
+    if (isDiagram) {
+      svg.push(
+        '<rect x="6" y="6" width="728" height="318" rx="12" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>' +
+          '<rect x="6" y="6" width="728" height="318" rx="12" fill="url(#sim-grid-diag)"/>'
+      );
     } else {
-      resistorsSvg = buildResistorGroup("r1", 290, 92, false, "R1", 290, 44, m.r1, m.p1, m.v1, state.probeTarget === "r1", m.switchClosed)
-        + buildResistorGroup("r2", 416, 189, true, "R2", 452, 189, m.r2, m.p2, m.i2, state.probeTarget === "r2", m.switchClosed)
-        + buildResistorGroup("r3", 536, 189, true, "R3", 572, 189, m.r3, m.p3, m.i3, state.probeTarget === "r3", m.switchClosed);
+      svg.push(
+        '<rect x="6" y="6" width="728" height="318" rx="14" fill="url(#sim-board-real)" stroke="#cbd5e1" stroke-width="1.8"/>' +
+          '<rect x="6" y="6" width="728" height="318" rx="14" fill="url(#sim-grid-real)"/>' +
+          '<circle cx="20" cy="20" r="4.2" fill="#cbd5e1" stroke="#64748b" stroke-width="1"/>' +
+          '<circle cx="720" cy="20" r="4.2" fill="#cbd5e1" stroke="#64748b" stroke-width="1"/>' +
+          '<circle cx="20" cy="310" r="4.2" fill="#cbd5e1" stroke="#64748b" stroke-width="1"/>' +
+          '<circle cx="720" cy="310" r="4.2" fill="#cbd5e1" stroke="#64748b" stroke-width="1"/>'
+      );
     }
 
-    var bladeX = m.switchClosed ? 206 : 194;
-    var bladeY = m.switchClosed ? 286 : 254;
-    var swColor = m.switchClosed ? "#15803d" : "#b91c1c";
-    var vSelected = state.probeTarget === "v";
-
-    var svgHtml = ''
-      + '<svg id="circuit-svg" viewBox="0 0 640 360" role="img" aria-label="Diagram interaktif rangkaian listrik ' + esc(getModeLabel(m.mode)) + '">'
-      + '  <rect x="0" y="0" width="640" height="360" fill="#ffffff"/>'
-      + '  <g opacity="0.28">'
-      + '    <line x1="0" y1="90" x2="640" y2="90" stroke="#e2e8f0" stroke-width="1"/>'
-      + '    <line x1="0" y1="180" x2="640" y2="180" stroke="#e2e8f0" stroke-width="1"/>'
-      + '    <line x1="0" y1="270" x2="640" y2="270" stroke="#e2e8f0" stroke-width="1"/>'
-      + '    <line x1="160" y1="0" x2="160" y2="360" stroke="#e2e8f0" stroke-width="1"/>'
-      + '    <line x1="320" y1="0" x2="320" y2="360" stroke="#e2e8f0" stroke-width="1"/>'
-      + '    <line x1="480" y1="0" x2="480" y2="360" stroke="#e2e8f0" stroke-width="1"/>'
-      + '  </g>'
-      + wiresSvg
-      + '  <g id="particle-layer">' + initialParticleSvg.join("") + '</g>'
-      + '  <g class="circuit-hotspot' + (vSelected ? " is-selected" : "") + '" data-probe-target="v" data-focus-key="svg-v" role="button" tabindex="0" aria-label="Pilih dan ukur Sumber Tegangan">'
-      + '    <rect x="16" y="142" width="104" height="94" rx="8" fill="' + (vSelected ? "#fef3c7" : "transparent") + '" stroke="' + (vSelected ? "#d97706" : "transparent") + '" stroke-width="2.4"/>'
-      + '    <line x1="74" y1="158" x2="118" y2="158" stroke="#0f172a" stroke-width="3.6"/>'
-      + '    <line x1="84" y1="176" x2="108" y2="176" stroke="#0f172a" stroke-width="6"/>'
-      + '    <line x1="74" y1="198" x2="118" y2="198" stroke="#0f172a" stroke-width="3.6"/>'
-      + '    <line x1="84" y1="220" x2="108" y2="220" stroke="#0f172a" stroke-width="6"/>'
-      + '    <text x="66" y="160" text-anchor="end" font-size="14" font-weight="800" fill="#b91c1c">+</text>'
-      + '    <text x="66" y="224" text-anchor="end" font-size="16" font-weight="800" fill="#0369a1">-</text>'
-      + '    <text data-svg-vlabel="1" x="45" y="194" text-anchor="middle" font-size="13.5" font-weight="800" fill="#0f172a">' + fmt(m.vSource, 0) + ' V</text>'
-      + '  </g>'
-      + '  <g aria-label="Amperemeter utama">'
-      + '    <circle cx="186" cy="92" r="22" fill="#e0f2fe" stroke="' + (m.overload ? "#b91c1c" : "#0369a1") + '" stroke-width="3"/>'
-      + '    <text x="186" y="90" text-anchor="middle" font-size="12.5" font-weight="800" fill="#0369a1">A</text>'
-      + '    <text data-svg-amp="1" x="186" y="104" text-anchor="middle" font-size="10.2" font-weight="800" fill="#0f172a">' + fmt(m.iTotal, 1) + ' A</text>'
-      + '  </g>'
-      + resistorsSvg
-      + '  <g class="circuit-hotspot" data-sim-action="toggle-switch" data-focus-key="svg-switch" role="button" tabindex="0" aria-label="Ketuk untuk membuka atau menutup saklar utama">'
-      + '    <rect x="118" y="242" width="106" height="86" fill="transparent"/>'
-      + '    <circle cx="136" cy="286" r="6" fill="' + swColor + '"/>'
-      + '    <circle cx="206" cy="286" r="6" fill="' + swColor + '"/>'
-      + '    <line data-switch-blade="1" x1="136" y1="286" x2="' + bladeX + '" y2="' + bladeY + '" stroke="' + swColor + '" stroke-width="4.5" stroke-linecap="round"/>'
-      + '    <text data-switch-text="1" x="171" y="314" text-anchor="middle" font-size="12" font-weight="800" fill="' + swColor + '">' + (m.switchClosed ? "Saklar Tertutup" : "Saklar Terbuka") + '</text>'
-      + '  </g>'
-      + '  <g id="svg-overload-badge"' + (m.overload ? "" : ' style="display:none;"') + '>'
-      + '    <rect x="240" y="324" width="184" height="24" rx="12" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.8"/>'
-      + '    <text x="332" y="340" text-anchor="middle" font-size="11.5" font-weight="800" fill="#b91c1c">Peringatan: Arus Tinggi!</text>'
-      + '  </g>'
-      + '</svg>';
-
-    /* Pasang SVG plus Probe Voltmeter HTML (draggable + ketuk-pilih) */
-    host.style.position = "relative";
-    var reading = getComponentReading(m, state.probeTarget);
-    var probeHtml = ''
-      + '<button type="button" id="voltmeter-probe-chip" class="sim-tb-pill sim-draggable' + (state.probeArmed ? " is-selected" : "") + '"'
-      + ' data-draggable="true" data-focus-key="probe-chip" aria-pressed="' + (state.probeArmed ? "true" : "false") + '"'
-      + ' style="position:absolute;top:8px;left:8px;z-index:4;padding:0.28em 0.68em;font-size:0.78em;background:' + (state.probeArmed ? "#fef3c7" : "#e0f2fe") + ';border-color:' + (state.probeArmed ? "#d97706" : "#0369a1") + ';color:#0f172a;box-shadow:0 2px 6px rgba(15,23,42,0.16);">'
-      + 'Probe V (' + esc(reading.label) + '): ' + fmt(reading.v, 2) + ' V &bull; ' + fmt(reading.i, 2) + ' A'
-      + '</button>';
-
-    host.innerHTML = svgHtml + probeHtml;
-    bindProbeDrag();
-  }
-
-  function updateSvgDynamicValues(m) {
-    var svg = document.getElementById("circuit-svg");
-    if (!svg) {
-      buildCircuitDiagram(m);
-      return;
+    /* Jalur kabel */
+    if (s.topology === "series") {
+      svg.push(buildWireSegmentSvg("M 122 152 L 122 92 L 678 92", "pos", isDiagram));
+      svg.push(buildWireSegmentSvg("M 678 92 L 678 250 L 122 250 L 122 206", "neg", isDiagram));
+    } else if (s.topology === "parallel") {
+      svg.push(buildWireSegmentSvg("M 122 152 L 122 92 L 610 92", "pos", isDiagram));
+      svg.push(buildWireSegmentSvg("M 610 250 L 122 250 L 122 206", "neg", isDiagram));
+      svg.push(buildWireSegmentSvg("M 278 92 L 278 250", "branch", isDiagram));
+      svg.push(buildWireSegmentSvg("M 444 92 L 444 250", "branch", isDiagram));
+      svg.push(buildWireSegmentSvg("M 610 92 L 610 250", "branch", isDiagram));
+    } else {
+      svg.push(
+        '<rect x="342" y="106" width="374" height="128" rx="12" fill="#e0f2fe" fill-opacity="' +
+          (isDiagram ? "0.26" : "0.34") +
+          '" stroke="#0284c7" stroke-width="1.5" stroke-dasharray="6 4"/>' +
+          '<rect x="442" y="57" width="152" height="23" rx="11.5" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.3"/>' +
+          '<text x="518" y="72.5" text-anchor="middle" fill="#0369a1" font-family="system-ui,sans-serif" font-size="11.5" font-weight="800">Blok paralel R₂ ∥ R₃</text>'
+      );
+      svg.push(buildWireSegmentSvg("M 122 152 L 122 92 L 606 92", "pos", isDiagram));
+      svg.push(buildWireSegmentSvg("M 606 250 L 122 250 L 122 206", "neg", isDiagram));
+      svg.push(buildWireSegmentSvg("M 420 92 L 420 250", "branch", isDiagram));
+      svg.push(buildWireSegmentSvg("M 606 92 L 606 250", "branch", isDiagram));
     }
 
-    var wireColor = m.overload ? "#b91c1c" : (m.switchClosed ? "#0f172a" : "#64748b");
-    var wires = svg.querySelectorAll("[data-wire]");
-    for (var i = 0; i < wires.length; i++) {
-      wires[i].setAttribute("stroke", wireColor);
-    }
-
-    var vLabel = svg.querySelector("[data-svg-vlabel]");
-    if (vLabel) vLabel.textContent = fmt(m.vSource, 0) + " V";
-
-    var ampText = svg.querySelector("[data-svg-amp]");
-    if (ampText) ampText.textContent = fmt(m.iTotal, 1) + " A";
-
-    var blade = svg.querySelector("[data-switch-blade]");
-    var swText = svg.querySelector("[data-switch-text]");
-    var swColor = m.switchClosed ? "#15803d" : "#b91c1c";
-    if (blade) {
-      blade.setAttribute("x2", m.switchClosed ? "206" : "194");
-      blade.setAttribute("y2", m.switchClosed ? "286" : "254");
-      blade.setAttribute("stroke", swColor);
-    }
-    if (swText) {
-      swText.textContent = m.switchClosed ? "Saklar Tertutup" : "Saklar Terbuka";
-      swText.setAttribute("fill", swColor);
-    }
-
-    var ovBadge = document.getElementById("svg-overload-badge");
-    if (ovBadge) {
-      ovBadge.style.display = m.overload ? "" : "none";
-    }
-
-    /* Update teks resistor & kecerahan lampu */
-    var specs = [
-      { key: "r1", label: "R1", ohm: m.r1, p: m.p1, sub: (m.mode === "paralel") ? (fmt(m.i1, 2) + " A") : (fmt(m.v1, 2) + " V") },
-      { key: "r2", label: "R2", ohm: m.r2, p: m.p2, sub: (m.mode === "seri") ? (fmt(m.v2, 2) + " V") : (fmt(m.i2, 2) + " A") },
-      { key: "r3", label: "R3", ohm: m.r3, p: m.p3, sub: (m.mode === "seri") ? (fmt(m.v3, 2) + " V") : (fmt(m.i3, 2) + " A") }
-    ];
-    for (var j = 0; j < specs.length; j++) {
-      var sp = specs[j];
-      var valEl = svg.querySelector('[data-res-val="' + sp.key + '"]');
-      var subEl = svg.querySelector('[data-res-sub="' + sp.key + '"]');
-      if (valEl) valEl.textContent = sp.label + " = " + sp.ohm + " \u03A9";
-      if (subEl) subEl.textContent = sp.sub;
-
-      var ratio = m.switchClosed ? clamp(sp.p / 18, 0, 1) : 0;
-      var halo = svg.querySelector('[data-lamp-halo="' + sp.key + '"]');
-      var bulb = svg.querySelector('[data-lamp-bulb="' + sp.key + '"]');
-      if (halo) {
-        halo.setAttribute("r", (18 + ratio * 10).toFixed(1));
-        halo.setAttribute("opacity", m.switchClosed ? (0.15 + ratio * 0.65).toFixed(2) : "0");
+    /* Layer partikel arus listrik */
+    svg.push('<g id="sim-particles-layer" aria-hidden="true">');
+    var ti, pi;
+    for (ti = 0; ti < tracks.length; ti++) {
+      var tr = tracks[ti];
+      var lengths = [];
+      var totalLen = 0;
+      for (pi = 0; pi < tr.pts.length - 1; pi++) {
+        var dx = tr.pts[pi + 1][0] - tr.pts[pi][0];
+        var dy = tr.pts[pi + 1][1] - tr.pts[pi][1];
+        var seg = Math.sqrt(dx * dx + dy * dy);
+        lengths.push(seg);
+        totalLen += seg;
       }
-      if (bulb) {
-        var fill = m.switchClosed
-          ? (ratio > 0.6 ? "#fde047" : (ratio > 0.25 ? "#fef08a" : "#fef9c3"))
-          : "#e2e8f0";
-        bulb.setAttribute("fill", fill);
-      }
-
-      var hotspot = svg.querySelector('[data-probe-target="' + sp.key + '"]');
-      var box = svg.querySelector('[data-res-box="' + sp.key + '"]');
-      var sel = state.probeTarget === sp.key;
-      setClassFlag(hotspot, "is-selected", sel);
-      if (box) {
-        box.setAttribute("fill", sel ? "#fde68a" : "#fef3c7");
-        box.setAttribute("stroke", sel ? "#d97706" : "#b45309");
-        box.setAttribute("stroke-width", sel ? "3.4" : "2.6");
+      for (pi = 0; pi < tr.count; pi++) {
+        var rawFrac = (pi / tr.count + animPhase * tr.current * 0.14) % 1;
+        if (rawFrac < 0) rawFrac += 1;
+        var pos = pointOnPolyline(tr.pts, lengths, totalLen, isElectron ? 1 - rawFrac : rawFrac);
+        svg.push(
+          '<circle data-track="' + ti + '" data-offset="' + (pi / tr.count).toFixed(4) +
+            '" cx="' + pos[0].toFixed(1) + '" cy="' + pos[1].toFixed(1) +
+            '" r="4.2" fill="' + dotColor + '" stroke="#ffffff" stroke-width="1.2"/>'
+        );
       }
     }
+    svg.push("</g>");
 
-    var vHot = svg.querySelector('[data-probe-target="v"]');
-    if (vHot) {
-      setClassFlag(vHot, "is-selected", state.probeTarget === "v");
-      var vRect = vHot.querySelector("rect");
-      if (vRect) {
-        vRect.setAttribute("fill", state.probeTarget === "v" ? "#fef3c7" : "transparent");
-        vRect.setAttribute("stroke", state.probeTarget === "v" ? "#d97706" : "transparent");
+    /* Simpul percabangan */
+    if (s.topology === "parallel") {
+      svg.push(
+        buildBindingNodeSvg(278, 92, isDiagram) +
+          buildBindingNodeSvg(444, 92, isDiagram) +
+          buildBindingNodeSvg(278, 250, isDiagram) +
+          buildBindingNodeSvg(444, 250, isDiagram)
+      );
+    } else if (s.topology === "mixed") {
+      svg.push(buildBindingNodeSvg(420, 92, isDiagram) + buildBindingNodeSvg(420, 250, isDiagram));
+    }
+
+    /* Sumber tegangan, Amperemeter, Sakelar */
+    svg.push(buildSourceSvg(s, isDiagram));
+    svg.push(buildAmmeterSvg(m, isDiagram));
+    svg.push(buildSwitchSvg(s, isDiagram));
+
+    /* Beban R1, R2, R3 bebas tumpang-tindih */
+    if (s.topology === "series") {
+      svg.push(
+        buildLoadSymbolSvg({ idx: 1, x: 266, y: 92, vertical: false, isDiagram: isDiagram, active: s.active1, power: m.p1, current: m.i1, resistance: s.r1, voltage: m.v1 }) +
+          buildLoadSymbolSvg({ idx: 2, x: 414, y: 92, vertical: false, isDiagram: isDiagram, active: s.active2, power: m.p2, current: m.i2, resistance: s.r2, voltage: m.v2 }) +
+          buildLoadSymbolSvg({ idx: 3, x: 562, y: 92, vertical: false, isDiagram: isDiagram, active: s.active3, power: m.p3, current: m.i3, resistance: s.r3, voltage: m.v3 })
+      );
+    } else if (s.topology === "parallel") {
+      svg.push(
+        buildLoadSymbolSvg({ idx: 1, x: 278, y: 171, vertical: true, isDiagram: isDiagram, active: s.active1, power: m.p1, current: m.i1, resistance: s.r1, voltage: m.v1 }) +
+          buildLoadSymbolSvg({ idx: 2, x: 444, y: 171, vertical: true, isDiagram: isDiagram, active: s.active2, power: m.p2, current: m.i2, resistance: s.r2, voltage: m.v2 }) +
+          buildLoadSymbolSvg({ idx: 3, x: 610, y: 171, vertical: true, isDiagram: isDiagram, active: s.active3, power: m.p3, current: m.i3, resistance: s.r3, voltage: m.v3 })
+      );
+    } else {
+      svg.push(
+        buildLoadSymbolSvg({ idx: 1, x: 248, y: 92, vertical: false, isDiagram: isDiagram, active: s.active1, power: m.p1, current: m.i1, resistance: s.r1, voltage: m.v1 }) +
+          buildLoadSymbolSvg({ idx: 2, x: 420, y: 170, vertical: true, isDiagram: isDiagram, active: s.active2, power: m.p2, current: m.i2, resistance: s.r2, voltage: m.v2 }) +
+          buildLoadSymbolSvg({ idx: 3, x: 606, y: 170, vertical: true, isDiagram: isDiagram, active: s.active3, power: m.p3, current: m.i3, resistance: s.r3, voltage: m.v3 })
+      );
+    }
+
+    /* Pembacaan Voltmeter digital kanan bawah */
+    svg.push(
+      '<g aria-label="Pembacaan Voltmeter pada ' + esc(m.probeLabel) + '">' +
+        '<rect x="492" y="268" width="222" height="34" rx="9" fill="' + (isDiagram ? "#f5f3ff" : "#4c1d95") + '" stroke="#7c3aed" stroke-width="1.8"/>' +
+        '<text x="506" y="289.5" fill="' + (isDiagram ? "#5b21b6" : "#ddd6fe") + '" font-family="system-ui,sans-serif" font-size="11.5" font-weight="800">V (' + esc(m.probeLabel) + ")</text>" +
+        '<text x="702" y="290" text-anchor="end" fill="' + (isDiagram ? "#4c1d95" : "#ffffff") + '" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13.5" font-weight="900">' +
+        (m.probeVoltage === null ? "—" : fmt(m.probeVoltage, 2) + " V") + "</text>" +
+        "</g>"
+    );
+
+    svg.push("</svg>");
+    wrap.innerHTML = svg.join("\n");
+
+    cacheAnimTracks(wrap, tracks);
+
+    if (focusedSelector) {
+      var restoreEl = wrap.querySelector(focusedSelector);
+      if (restoreEl && typeof restoreEl.focus === "function") {
+        try {
+          restoreEl.focus();
+        } catch (err) {
+          /* Tidak kritis */
+        }
       }
-    }
-
-    /* Update data cabang untuk animasi */
-    activeBranches = buildBranchDefs(m);
-    var dots = svg.querySelectorAll(".flow-dot");
-    for (var d = 0; d < dots.length; d++) {
-      var dot = dots[d];
-      var bid = dot.getAttribute("data-branch");
-      var br = findBranch(bid);
-      if (br) {
-        dot.setAttribute("opacity", m.switchClosed && br.current > 0 ? "0.92" : "0");
-        dot.setAttribute("fill", m.overload ? "#dc2626" : br.color);
-        dot.setAttribute("r", br.current > 6 ? "4.4" : "3.6");
-      }
-    }
-
-    /* Update label probe badge */
-    var probeChip = document.getElementById("voltmeter-probe-chip");
-    if (probeChip) {
-      var rd = getComponentReading(m, state.probeTarget);
-      probeChip.textContent = "Probe V (" + rd.label + "): " + fmt(rd.v, 2) + " V \u2022 " + fmt(rd.i, 2) + " A";
-      probeChip.setAttribute("aria-pressed", state.probeArmed ? "true" : "false");
-      probeChip.style.background = state.probeArmed ? "#fef3c7" : "#e0f2fe";
-      probeChip.style.borderColor = state.probeArmed ? "#d97706" : "#0369a1";
-      setClassFlag(probeChip, "is-selected", state.probeArmed);
-    }
-
-    if (reducedMotion) {
-      renderParticlesAtCurrentPhases();
     }
   }
 
-  function findBranch(id) {
-    for (var i = 0; i < activeBranches.length; i++) {
-      if (activeBranches[i].id === id) return activeBranches[i];
-    }
-    return null;
-  }
-
-  function renderParticlesAtCurrentPhases() {
-    var svg = document.getElementById("circuit-svg");
-    if (!svg) return;
-    var dots = svg.querySelectorAll(".flow-dot");
-    for (var i = 0; i < dots.length; i++) {
-      var dot = dots[i];
-      var bid = dot.getAttribute("data-branch");
-      var idx = Number(dot.getAttribute("data-idx")) || 0;
-      var br = findBranch(bid);
-      if (!br) continue;
-      var phase = branchPhases[bid] || 0;
-      var pos = pointOnPolyline(br.points, phase + (idx / br.count));
-      dot.setAttribute("cx", pos[0].toFixed(1));
-      dot.setAttribute("cy", pos[1].toFixed(1));
+  /* -------------------------------------------------------------------
+     ANIMASI PARTIKEL ARUS RINGAN (requestAnimationFrame)
+     ------------------------------------------------------------------- */
+  function cacheAnimTracks(wrap, tracks) {
+    animTracks = [];
+    var ti, i;
+    for (ti = 0; ti < tracks.length; ti++) {
+      var tr = tracks[ti];
+      var lengths = [];
+      var totalLen = 0;
+      for (i = 0; i < tr.pts.length - 1; i++) {
+        var dx = tr.pts[i + 1][0] - tr.pts[i][0];
+        var dy = tr.pts[i + 1][1] - tr.pts[i][1];
+        var seg = Math.sqrt(dx * dx + dy * dy);
+        lengths.push(seg);
+        totalLen += seg;
+      }
+      var circles = wrap.querySelectorAll('circle[data-track="' + ti + '"]');
+      var nodes = [];
+      for (i = 0; i < circles.length; i++) {
+        nodes.push({
+          el: circles[i],
+          offset: parseFloat(circles[i].getAttribute("data-offset")) || 0
+        });
+      }
+      if (nodes.length && totalLen > 0) {
+        animTracks.push({
+          pts: tr.pts,
+          lengths: lengths,
+          totalLen: totalLen,
+          current: tr.current,
+          nodes: nodes
+        });
+      }
     }
   }
 
   function stepAnimation(ts) {
-    rafId = null;
-    var screen = document.getElementById("screen-simulasi") || document.querySelector('[data-screen="simulasi"]');
-    if (!screen || screen.hidden || screen.offsetParent === null || reducedMotion) {
+    animRafId = null;
+    if (document.hidden || currentStepId !== "simulasi" || isReducedMotion() || !animTracks.length) {
+      animLastTs = 0;
       return;
     }
 
-    if (!lastFrameTs) lastFrameTs = ts;
-    var dt = Math.min(0.05, Math.max(0.001, (ts - lastFrameTs) / 1000));
-    lastFrameTs = ts;
+    if (!animLastTs) animLastTs = ts;
+    var dt = (ts - animLastTs) / 1000;
+    if (dt < 0) dt = 0;
+    if (dt > 0.05) dt = 0.05;
+    animLastTs = ts;
 
-    if (state.switchClosed) {
-      for (var i = 0; i < activeBranches.length; i++) {
-        var br = activeBranches[i];
-        var speed = getParticleSpeed(br.current);
-        if (speed > 0) {
-          var prev = branchPhases[br.id] || 0;
-          branchPhases[br.id] = (prev + speed * dt * 0.45) % 1;
-        }
+    animPhase += dt;
+    var isElectron = simState.flowMode === "electron";
+    var ti, ni;
+    for (ti = 0; ti < animTracks.length; ti++) {
+      var tr = animTracks[ti];
+      var speed = Math.min(2.2, tr.current * 0.14);
+      for (ni = 0; ni < tr.nodes.length; ni++) {
+        var node = tr.nodes[ni];
+        var frac = (node.offset + animPhase * speed) % 1;
+        if (frac < 0) frac += 1;
+        var pos = pointOnPolyline(tr.pts, tr.lengths, tr.totalLen, isElectron ? 1 - frac : frac);
+        node.el.setAttribute("cx", pos[0].toFixed(1));
+        node.el.setAttribute("cy", pos[1].toFixed(1));
       }
-      renderParticlesAtCurrentPhases();
     }
 
-    rafId = window.requestAnimationFrame(stepAnimation);
+    animRafId = window.requestAnimationFrame(stepAnimation);
   }
 
-  function startAnimationLoop() {
-    if (rafId != null || reducedMotion) return;
-    var screen = document.getElementById("screen-simulasi") || document.querySelector('[data-screen="simulasi"]');
-    if (!screen || screen.hidden) return;
-    lastFrameTs = 0;
-    if (window.requestAnimationFrame) {
-      rafId = window.requestAnimationFrame(stepAnimation);
+  function stopAnimLoop() {
+    if (animRafId !== null && typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(animRafId);
+    }
+    animRafId = null;
+    animLastTs = 0;
+  }
+
+  function syncAnimLoop() {
+    var shouldRun =
+      !document.hidden &&
+      currentStepId === "simulasi" &&
+      !isReducedMotion() &&
+      animTracks.length > 0 &&
+      typeof window.requestAnimationFrame === "function";
+
+    if (shouldRun && animRafId === null) {
+      animLastTs = 0;
+      animRafId = window.requestAnimationFrame(stepAnimation);
+    } else if (!shouldRun && animRafId !== null) {
+      stopAnimLoop();
     }
   }
 
-  function stopAnimationLoop() {
-    if (rafId != null && window.cancelAnimationFrame) {
-      window.cancelAnimationFrame(rafId);
+  /* -------------------------------------------------------------------
+     TOOLBAR ATAS KANVAS (ASLI/DIAGRAM, BEBAN, ARAH ARUS) & FEEDBACK
+     ------------------------------------------------------------------- */
+  function renderToolbarAndFeedback(s, m) {
+    var bar = document.getElementById("sim-toolbar");
+    if (bar) {
+      var formulaHint =
+        s.topology === "series"
+          ? "Rₛ = R₁ + R₂ + R₃"
+          : s.topology === "parallel"
+          ? "1/Rₚ = 1/R₁ + 1/R₂ + 1/R₃"
+          : "R_tot = R₁ + (R₂ ∥ R₃)";
+      var isElec = s.flowMode === "electron";
+      var isReal = s.viewMode === "real";
+
+      bar.innerHTML = [
+        '<div class="sim-topo-chips">',
+        '  <span class="sim-topo-badge is-' + s.topology + '">' + esc(topologyLabel(s.topology)) + "</span>",
+        '  <span class="sim-formula-hint">' + formulaHint + "</span>",
+        "</div>",
+        '<div class="sim-toolbar-controls">',
+        '  <div class="sim-seg-group" role="group" aria-label="Mode tampilan rangkaian">',
+        '    <button type="button" class="sim-seg-btn' + (isReal ? " is-active" : "") + '" data-sim-view="real" aria-pressed="' + (isReal ? "true" : "false") + '">Komponen Asli</button>',
+        '    <button type="button" class="sim-seg-btn' + (!isReal ? " is-active" : "") + '" data-sim-view="diagram" aria-pressed="' + (!isReal ? "true" : "false") + '">Diagram Skema</button>',
+        "  </div>",
+        '  <button type="button" class="sim-tb-pill" data-sim-toggle-type aria-label="Ganti simbol beban">' +
+          (s.loadType === "lamp" ? "Beban: Lampu" : "Beban: Resistor") + "</button>",
+        '  <button type="button" class="sim-tb-pill" data-sim-toggle-flow aria-label="Ganti arah arus">' +
+          '<span class="sim-flow-dot ' + (isElec ? "is-electron" : "is-conv") + '"></span>' +
+          (isElec ? "Elektron: −→+" : "Arus: +→−") + "</button>",
+        "</div>"
+      ].join("\n");
     }
-    rafId = null;
-  }
 
-  /* Drag universal Probe Voltmeter + alternatif ketuk-pilih */
-  function bindProbeDrag() {
-    var probe = document.getElementById("voltmeter-probe-chip");
-    if (!probe || !window.LabUtils || typeof window.LabUtils.attachUniversalDrag !== "function") return;
-
-    window.LabUtils.attachUniversalDrag(probe, {
-      onDrop: function (el, x, y, moved) {
-        if (!moved) {
-          /* Mode ketuk-pilih: aktifkan probe lalu ketuk komponen SVG */
-          state.probeArmed = !state.probeArmed;
-          playSfx("click");
-          updateSvgDynamicValues(computeMetrics(state));
-          updateFeedback(computeMetrics(state));
-          return;
-        }
-        /* Cari target komponen SVG di bawah posisi lepas */
-        var targets = document.querySelectorAll("#circuit-svg [data-probe-target]");
-        var matched = null;
-        for (var i = 0; i < targets.length; i++) {
-          var r = targets[i].getBoundingClientRect();
-          if (x >= r.left - 12 && x <= r.right + 12 && y >= r.top - 12 && y <= r.bottom + 12) {
-            matched = targets[i].getAttribute("data-probe-target");
-            break;
-          }
-        }
-        state.probeArmed = false;
-        if (matched) {
-          state.probeTarget = matched;
-          playSfx("click");
-          trackInteraction();
-          refreshDynamicAll();
-          showToast("Probe Voltmeter dipasang pada " + getComponentReading(computeMetrics(state), matched).label + ".", "success");
-        }
+    var banner = document.getElementById("sim-feedback-banner");
+    if (banner) {
+      if (m.warnLevel === 2) {
+        banner.innerHTML = '<div class="sim-banner is-danger">⚠ ' + esc(m.warnText) + "</div>";
+      } else if (m.warnLevel === 1) {
+        banner.innerHTML = '<div class="sim-banner is-warn">⚠ ' + esc(m.warnText) + "</div>";
+      } else if (m.openReason) {
+        banner.innerHTML = '<div class="sim-banner is-open">ℹ ' + esc(m.openReason) + "</div>";
+      } else {
+        banner.innerHTML =
+          '<div class="sim-banner is-info">Paling terang: <strong>' +
+          esc(m.brightestText) +
+          "</strong> &bull; Probe: <strong>" +
+          esc(m.probeLabel) +
+          " = " +
+          (m.probeVoltage === null ? "—" : fmt(m.probeVoltage, 2) + " V") +
+          "</strong></div>";
       }
-    });
-  }
-
-  /* ----------------------------------------------------------------------
-     6. RENDER PANEL KANAN (#sim-controls-slot) — BEBAS SCROLL & TAB RINGKAS
-     ---------------------------------------------------------------------- */
-  function buildIvChartSvg(m) {
-    var w = 320;
-    var h = 166;
-    var padL = 42, padR = 14, padT = 16, padB = 30;
-    var plotW = w - padL - padR;
-    var plotH = h - padT - padB;
-    var maxV = 24;
-    var maxI = Math.max(4, Math.ceil((maxV / m.rTotal) * 1.15));
-
-    var xEnd = padL + plotW;
-    var yEnd = m.switchClosed ? (padT + plotH - ((maxV / m.rTotal) / maxI) * plotH) : (padT + plotH);
-    var curX = padL + (m.vSource / maxV) * plotW;
-    var curY = padT + plotH - (m.iTotal / maxI) * plotH;
-
-    return ''
-      + '<svg viewBox="0 0 ' + w + ' ' + h + '" style="width:100%;height:100%;display:block;" role="img" aria-label="Grafik hubungan arus terhadap tegangan">'
-      + '  <line x1="' + padL + '" y1="' + padT + '" x2="' + padL + '" y2="' + (padT + plotH) + '" stroke="#475569" stroke-width="2"/>'
-      + '  <line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (padL + plotW) + '" y2="' + (padT + plotH) + '" stroke="#475569" stroke-width="2"/>'
-      + '  <line x1="' + padL + '" y1="' + (padT + plotH / 2) + '" x2="' + (padL + plotW) + '" y2="' + (padT + plotH / 2) + '" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="4,3"/>'
-      + '  <line x1="' + (padL + plotW / 2) + '" y1="' + padT + '" x2="' + (padL + plotW / 2) + '" y2="' + (padT + plotH) + '" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="4,3"/>'
-      + '  <line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + xEnd + '" y2="' + yEnd.toFixed(1) + '" stroke="#0369a1" stroke-width="3" stroke-linecap="round"/>'
-      + '  <line x1="' + curX.toFixed(1) + '" y1="' + (padT + plotH) + '" x2="' + curX.toFixed(1) + '" y2="' + curY.toFixed(1) + '" stroke="#d97706" stroke-width="1.6" stroke-dasharray="4,3"/>'
-      + '  <line x1="' + padL + '" y1="' + curY.toFixed(1) + '" x2="' + curX.toFixed(1) + '" y2="' + curY.toFixed(1) + '" stroke="#d97706" stroke-width="1.6" stroke-dasharray="4,3"/>'
-      + '  <circle cx="' + curX.toFixed(1) + '" cy="' + curY.toFixed(1) + '" r="6" fill="#d97706" stroke="#ffffff" stroke-width="2"/>'
-      + '  <text x="' + (padL - 6) + '" y="' + (padT + 5) + '" text-anchor="end" font-size="10.5" font-weight="700" fill="#475569">' + maxI + ' A</text>'
-      + '  <text x="' + (padL - 6) + '" y="' + (padT + plotH + 4) + '" text-anchor="end" font-size="10.5" font-weight="700" fill="#475569">0</text>'
-      + '  <text x="' + (padL + plotW / 2) + '" y="' + (h - 6) + '" text-anchor="middle" font-size="11" font-weight="700" fill="#334155">Tegangan V (0 - 24 V)</text>'
-      + '  <text x="' + (padL + plotW) + '" y="' + (padT + plotH + 14) + '" text-anchor="end" font-size="10.5" font-weight="700" fill="#475569">24 V</text>'
-      + '  <text x="' + (padL + 6) + '" y="' + (padT + 10) + '" font-size="10.5" font-weight="800" fill="#0369a1">Gradien = 1 / Rt (' + fmt(1 / m.rTotal, 2) + ' S)</text>'
-      + '</svg>';
-  }
-
-  function buildControlGroupHtml(key, label, value, unit) {
-    return ''
-      + '<div class="control-group">'
-      + '  <div class="control-head">'
-      + '    <span class="control-label">' + esc(label) + '</span>'
-      + '    <span class="control-val" data-ctrl-val="' + key + '">' + value + ' ' + unit + '</span>'
-      + '  </div>'
-      + '  <div class="slider-stepper">'
-      + '    <button type="button" class="stepper-btn" data-step-var="' + key + '" data-step-delta="-1" data-focus-key="dec-' + key + '" aria-label="Kurangi ' + esc(label) + '">&minus;</button>'
-      + '    <input type="range" min="1" max="24" step="1" value="' + value + '" data-slider-var="' + key + '" data-focus-key="slider-' + key + '" aria-label="' + esc(label) + '">'
-      + '    <button type="button" class="stepper-btn" data-step-var="' + key + '" data-step-delta="1" data-focus-key="inc-' + key + '" aria-label="Tambah ' + esc(label) + '">+</button>'
-      + '  </div>'
-      + '</div>';
-  }
-
-  function buildDetailTableHtml(m) {
-    function barWidth(p) {
-      if (!m.switchClosed || m.pTotal <= 0) return "0%";
-      return clamp((p / m.pTotal) * 100, 2, 100).toFixed(0) + "%";
     }
-    return ''
-      + '<table class="variable-table" style="font-size:0.8em;margin-bottom:0.45em;">'
-      + '  <thead><tr><th>Komp.</th><th>R (&Omega;)</th><th>V (V)</th><th>I (A)</th><th>P (W)</th></tr></thead>'
-      + '  <tbody>'
-      + '    <tr><td><strong>R1</strong></td><td>' + fmt(m.r1, 0) + '</td><td>' + fmt(m.v1, 2) + '</td><td>' + fmt(m.i1, 2) + '</td><td>' + fmt(m.p1, 2) + '</td></tr>'
-      + '    <tr><td><strong>R2</strong></td><td>' + fmt(m.r2, 0) + '</td><td>' + fmt(m.v2, 2) + '</td><td>' + fmt(m.i2, 2) + '</td><td>' + fmt(m.p2, 2) + '</td></tr>'
-      + '    <tr><td><strong>R3</strong></td><td>' + fmt(m.r3, 0) + '</td><td>' + fmt(m.v3, 2) + '</td><td>' + fmt(m.i3, 2) + '</td><td>' + fmt(m.p3, 2) + '</td></tr>'
-      + '    <tr style="background:#e0f2fe;"><td><strong>Total</strong></td><td><strong>' + fmt(m.rTotal, 2) + '</strong></td><td><strong>' + fmt(m.vSource, 2) + '</strong></td><td><strong>' + fmt(m.iTotal, 2) + '</strong></td><td><strong>' + fmt(m.pTotal, 2) + '</strong></td></tr>'
-      + '  </tbody>'
-      + '</table>'
-      + '<div class="card" style="padding:0.42em 0.6em;box-shadow:none;background:#f8fafc;">'
-      + '  <div style="font-size:0.76em;font-weight:700;color:#334155;margin-bottom:0.28em;">Distribusi Daya Beban</div>'
-      + '  <div style="display:grid;grid-template-columns:28px minmax(0,1fr) 44px;grid-gap:6px;gap:6px;align-items:center;font-size:0.74em;margin-bottom:0.18em;"><strong>R1</strong><div style="height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden;"><div style="height:100%;background:#0369a1;width:' + barWidth(m.p1) + ';"></div></div><span>' + fmt(m.p1, 1) + ' W</span></div>'
-      + '  <div style="display:grid;grid-template-columns:28px minmax(0,1fr) 44px;grid-gap:6px;gap:6px;align-items:center;font-size:0.74em;margin-bottom:0.18em;"><strong>R2</strong><div style="height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden;"><div style="height:100%;background:#0f766e;width:' + barWidth(m.p2) + ';"></div></div><span>' + fmt(m.p2, 1) + ' W</span></div>'
-      + '  <div style="display:grid;grid-template-columns:28px minmax(0,1fr) 44px;grid-gap:6px;gap:6px;align-items:center;font-size:0.74em;"><strong>R3</strong><div style="height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden;"><div style="height:100%;background:#b45309;width:' + barWidth(m.p3) + ';"></div></div><span>' + fmt(m.p3, 1) + ' W</span></div>'
-      + '</div>';
   }
 
-  function buildFeedbackText(m) {
-    var explored = getExploredCount();
-    if (!m.switchClosed) {
-      return {
-        cls: "is-warning",
-        text: "Saklar terbuka sehingga arus listrik 0,00 A. Tutup saklar untuk mengalirkan arus! (Mode dicoba: " + explored + "/3)"
-      };
-    }
-    if (m.overload) {
-      return {
-        cls: "is-danger",
-        text: "Perhatian! Arus mencapai " + fmt(m.iTotal, 2) + " A (tinggi). Naikkan nilai resistor atau turunkan V untuk menjaga keamanan!"
-      };
-    }
-    if (state.probeArmed) {
-      return {
-        cls: "is-warning",
-        text: "Probe siap dipasang! Ketuk sumber V, R1, R2, atau R3 pada diagram untuk membaca tegangan dan arusnya."
-      };
-    }
-    var rd = getComponentReading(m, state.probeTarget);
-    return {
-      cls: explored >= 3 ? "is-success" : "",
-      text: "Mode " + getModeLabel(m.mode) + " (" + explored + "/3) \u2022 " + rd.label + ": " + fmt(rd.v, 2) + " V, " + fmt(rd.i, 2) + " A, " + fmt(rd.p, 2) + " W. Tercatat: " + state.recordedCount + " data."
-    };
-  }
-
-  function updateFeedback(m) {
-    var fb = document.getElementById("sim-feedback");
-    if (!fb) return;
-    var info = buildFeedbackText(m);
-    fb.className = "sim-feedback" + (info.cls ? " " + info.cls : "");
-    fb.textContent = info.text;
-  }
-
-  function renderRightPanel(restoreFocusKey) {
-    var slot = document.getElementById("sim-controls-slot");
+  /* Bottom dock: 2x2 Meter Grid (kiri) + Grafik Perbandingan Batang (kanan) */
+  function renderMeters(m) {
+    var slot = document.getElementById("sim-meters-slot");
     if (!slot) return;
 
-    var m = computeMetrics(state);
-    var bodyHtml = "";
+    slot.innerHTML = [
+      '<div class="sim-meters-grid">',
+      '  <div class="sim-meter-card">',
+      '    <span class="sim-meter-lbl">R<sub>total</sub></span>',
+      '    <span class="sim-meter-val is-blue">' + fmtOhm(m.rTotal) + "</span>",
+      "  </div>",
+      '  <div class="sim-meter-card">',
+      '    <span class="sim-meter-lbl">I<sub>total</sub></span>',
+      '    <span class="sim-meter-val is-teal">' + fmt(m.iTotal, 2) + " A</span>",
+      "  </div>",
+      '  <div class="sim-meter-card">',
+      '    <span class="sim-meter-lbl">V (' + esc(m.probeLabel) + ")</span>",
+      '    <span class="sim-meter-val is-violet">' + (m.probeVoltage === null ? "—" : fmt(m.probeVoltage, 2) + " V") + "</span>",
+      "  </div>",
+      '  <div class="sim-meter-card">',
+      '    <span class="sim-meter-lbl">P<sub>total</sub></span>',
+      '    <span class="sim-meter-val is-amber">' + fmt(m.pTotal, 1) + " W</span>",
+      "  </div>",
+      "</div>"
+    ].join("\n");
+  }
 
-    if (state.panelTab === "chart") {
-      bodyHtml = ''
-        + '<div class="sim-chart-box" id="sim-chart-box" style="flex:1 1 auto;min-height:9.5em;">' + buildIvChartSvg(m) + '</div>'
-        + '<div class="formula-box" style="font-size:0.86em;padding:0.4em 0.6em;margin:0.35em 0;">'
-        + 'I = V / R<sub>t</sub> = ' + fmt(m.vSource, 1) + ' / ' + fmt(m.rTotal, 2) + ' = <strong>' + fmt(m.iTotal, 2) + ' A</strong>'
-        + '</div>';
-    } else if (state.panelTab === "detail") {
-      bodyHtml = '<div id="sim-detail-box" style="flex:1 1 auto;min-height:0;overflow:hidden;">' + buildDetailTableHtml(m) + '</div>';
+  function renderBarChart(s, m) {
+    var slot = document.getElementById("sim-chart-slot");
+    if (!slot) return;
+
+    var prefix = s.loadType === "lamp" ? "L" : "R";
+    var mode = s.chartMode;
+    var vals, unit, maxScale, color;
+
+    if (mode === "current") {
+      vals = [m.i1, m.i2, m.i3];
+      unit = "A";
+      maxScale = Math.max(2, m.iTotal, vals[0], vals[1], vals[2]);
+      color = "#0f766e";
+    } else if (mode === "voltage") {
+      vals = [m.v1, m.v2, m.v3];
+      unit = "V";
+      maxScale = Math.max(s.voltage, 1);
+      color = "#7c3aed";
     } else {
-      bodyHtml = ''
-        + '<div id="sim-sliders-box" style="flex:1 1 auto;min-height:0;">'
-        + buildControlGroupHtml("vSource", "Sumber Tegangan (V)", m.vSource, "V")
-        + buildControlGroupHtml("r1", "Resistor R1", m.r1, "\u03A9")
-        + buildControlGroupHtml("r2", "Resistor R2", m.r2, "\u03A9")
-        + buildControlGroupHtml("r3", "Resistor R3", m.r3, "\u03A9")
-        + '</div>';
+      vals = [m.p1, m.p2, m.p3];
+      unit = "W";
+      maxScale = Math.max(12, vals[0], vals[1], vals[2]);
+      color = "#d97706";
     }
 
-    var fbInfo = buildFeedbackText(m);
-    slot.innerHTML = ''
-      + '<div class="sim-chart-tabs" role="tablist" aria-label="Tampilan Panel Kontrol">'
-      + '  <button type="button" class="mini-pill' + (state.panelTab === "controls" ? " is-active" : "") + '" role="tab" data-panel-tab="controls" data-focus-key="panel-tab-controls" aria-pressed="' + (state.panelTab === "controls" ? "true" : "false") + '">Variabel</button>'
-      + '  <button type="button" class="mini-pill' + (state.panelTab === "chart" ? " is-active" : "") + '" role="tab" data-panel-tab="chart" data-focus-key="panel-tab-chart" aria-pressed="' + (state.panelTab === "chart" ? "true" : "false") + '">Grafik I&ndash;V</button>'
-      + '  <button type="button" class="mini-pill' + (state.panelTab === "detail" ? " is-active" : "") + '" role="tab" data-panel-tab="detail" data-focus-key="panel-tab-detail" aria-pressed="' + (state.panelTab === "detail" ? "true" : "false") + '">Rincian R</button>'
-      + '</div>'
-      + bodyHtml
-      + '<div id="sim-feedback" class="sim-feedback' + (fbInfo.cls ? " " + fbInfo.cls : "") + '" aria-live="polite">' + esc(fbInfo.text) + '</div>'
-      + '<div class="sim-action-row">'
-      + '  <button type="button" class="btn btn-primary" data-sim-action="record-lkpd" data-focus-key="btn-record-lkpd">Catat ke LKPD</button>'
-      + '  <button type="button" class="btn btn-outline-danger" data-sim-action="reset-sim" data-focus-key="btn-reset-sim">Reset</button>'
-      + '</div>';
-
-    if (restoreFocusKey) {
-      restoreFocus(restoreFocusKey);
-    }
-  }
-
-  function refreshDynamicAll() {
-    var m = computeMetrics(state);
-    syncToolbar();
-    renderMeterStrip(m);
-    updateSvgDynamicValues(m);
-    updateFeedback(m);
-
-    var keys = ["vSource", "r1", "r2", "r3"];
-    var units = { vSource: "V", r1: "\u03A9", r2: "\u03A9", r3: "\u03A9" };
-    for (var i = 0; i < keys.length; i++) {
-      var k = keys[i];
-      var valEl = document.querySelector('[data-ctrl-val="' + k + '"]');
-      var sliderEl = document.querySelector('[data-slider-var="' + k + '"]');
-      if (valEl) valEl.textContent = m[k] + " " + units[k];
-      if (sliderEl && Number(sliderEl.value) !== m[k]) sliderEl.value = String(m[k]);
+    var labels = [prefix + "₁", prefix + "₂", prefix + "₃"];
+    var bars = [];
+    var i;
+    for (i = 0; i < 3; i++) {
+      var v = vals[i];
+      var pct = v === null || isNaN(v) ? 0 : Math.max(0, Math.min(100, (v / maxScale) * 100));
+      bars.push(
+        '<div class="sim-bar-row">' +
+          '<span class="sim-bar-name">' + labels[i] + "</span>" +
+          '<div class="sim-bar-track">' +
+          '<div class="sim-bar-fill" style="width:' + pct.toFixed(1) + "%; background:" + (isLoadActive(i + 1) ? color : "#94a3b8") + ';"></div>' +
+          "</div>" +
+          '<span class="sim-bar-val">' + (v === null ? "—" : fmt(v, mode === "power" ? 1 : 2) + " " + unit) + "</span>" +
+          "</div>"
+      );
     }
 
-    if (state.panelTab === "chart") {
-      var chartBox = document.getElementById("sim-chart-box");
-      if (chartBox) chartBox.innerHTML = buildIvChartSvg(m);
-    } else if (state.panelTab === "detail") {
-      var detailBox = document.getElementById("sim-detail-box");
-      if (detailBox) detailBox.innerHTML = buildDetailTableHtml(m);
+    slot.innerHTML = [
+      '<div class="sim-chart-card">',
+      '  <div class="sim-chart-head">',
+      '    <span class="sim-chart-title">Perbandingan Beban</span>',
+      '    <div class="sim-chart-tabs" role="group" aria-label="Pilih besaran grafik">',
+      '      <button type="button" class="mini-pill' + (mode === "power" ? " is-active" : "") + '" data-sim-chart="power" aria-pressed="' + (mode === "power" ? "true" : "false") + '">Daya</button>',
+      '      <button type="button" class="mini-pill' + (mode === "current" ? " is-active" : "") + '" data-sim-chart="current" aria-pressed="' + (mode === "current" ? "true" : "false") + '">Arus</button>',
+      '      <button type="button" class="mini-pill' + (mode === "voltage" ? " is-active" : "") + '" data-sim-chart="voltage" aria-pressed="' + (mode === "voltage" ? "true" : "false") + '">Tegangan</button>',
+      "    </div>",
+      "  </div>",
+      '  <div class="sim-chart-bars">' + bars.join("") + "</div>",
+      "</div>"
+    ].join("\n");
+  }
+
+  /* Panel Kanan Ringkas — 5 Blok Saja (100% Zero-Scroll!) */
+  function sliderRowHtml(key, shortLabel, value, min, max, unit, ariaName) {
+    return [
+      '<div class="sim-inline-slider">',
+      '  <label for="sim-slider-' + key + '" class="sim-s-label">' +
+        '<span>' + shortLabel + "</span>" +
+        '<strong id="sim-badge-' + key + '" class="sim-s-badge">' + value + " " + unit + "</strong>" +
+        "</label>",
+      '  <button type="button" class="btn sim-ui-btn sim-step-btn" data-sim-step="' + key + ':-1" aria-label="Kurangi ' + esc(ariaName) + '">−</button>',
+      '  <input type="range" id="sim-slider-' + key + '" data-sim-slider="' + key + '" min="' + min + '" max="' + max + '" step="1" value="' + value + '">',
+      '  <button type="button" class="btn sim-ui-btn sim-step-btn" data-sim-step="' + key + ':1" aria-label="Tambah ' + esc(ariaName) + '">+</button>',
+      "</div>"
+    ].join("\n");
+  }
+
+  function renderControls() {
+    var slot = document.getElementById("sim-controls-slot");
+    if (!slot) return;
+    var s = simState;
+
+    slot.innerHTML = [
+      '<div class="sim-ctrl-stack">',
+
+      '  <div class="sim-ctrl-group">',
+      '    <div class="sim-ctrl-title">Topologi Rangkaian</div>',
+      '    <div class="sim-btn-row cols-3" role="group" aria-label="Pilih topologi">',
+      '      <button type="button" class="btn sim-ui-btn' + (s.topology === "series" ? " is-active" : "") + '" data-sim-topo="series" aria-pressed="' + (s.topology === "series" ? "true" : "false") + '">Seri</button>',
+      '      <button type="button" class="btn sim-ui-btn' + (s.topology === "parallel" ? " is-active" : "") + '" data-sim-topo="parallel" aria-pressed="' + (s.topology === "parallel" ? "true" : "false") + '">Paralel</button>',
+      '      <button type="button" class="btn sim-ui-btn' + (s.topology === "mixed" ? " is-active" : "") + '" data-sim-topo="mixed" aria-pressed="' + (s.topology === "mixed" ? "true" : "false") + '">Campuran</button>',
+      "    </div>",
+      "  </div>",
+
+      '  <div class="sim-ctrl-group">',
+      '    <div class="sim-ctrl-title">Skenario Cepat</div>',
+      '    <div class="sim-btn-row cols-3">',
+      '      <button type="button" class="btn sim-ui-btn sim-preset-btn" data-sim-preset="s1">1. Identik</button>',
+      '      <button type="button" class="btn sim-ui-btn sim-preset-btn" data-sim-preset="s2">2. Berbeda</button>',
+      '      <button type="button" class="btn sim-ui-btn sim-preset-btn" data-sim-preset="s3">3. Putus R₂</button>',
+      "    </div>",
+      "  </div>",
+
+      '  <div class="sim-ctrl-group sim-sliders-box">',
+      '    <div class="sim-ctrl-title">Atur Tegangan &amp; Hambatan</div>',
+      sliderRowHtml("voltage", "V", s.voltage, V_MIN, V_MAX, "V", "Tegangan sumber"),
+      sliderRowHtml("r1", "R₁", s.r1, R_MIN, R_MAX, "Ω", "Hambatan R1"),
+      sliderRowHtml("r2", "R₂", s.r2, R_MIN, R_MAX, "Ω", "Hambatan R2"),
+      sliderRowHtml("r3", "R₃", s.r3, R_MIN, R_MAX, "Ω", "Hambatan R3"),
+      "  </div>",
+
+      '  <div class="sim-ctrl-group">',
+      '    <div class="sim-ctrl-title">Probe Voltmeter</div>',
+      '    <div class="sim-btn-row cols-4" role="group" aria-label="Pilih titik ukur voltmeter">',
+      '      <button type="button" class="btn sim-ui-btn sim-probe-btn' + (s.probeTarget === "source" ? " is-active-violet" : "") + '" data-sim-probe="source" aria-pressed="' + (s.probeTarget === "source" ? "true" : "false") + '">V<sub>s</sub></button>',
+      '      <button type="button" class="btn sim-ui-btn sim-probe-btn' + (s.probeTarget === "1" ? " is-active-violet" : "") + '" data-sim-probe="1" aria-pressed="' + (s.probeTarget === "1" ? "true" : "false") + '">R₁</button>',
+      '      <button type="button" class="btn sim-ui-btn sim-probe-btn' + (s.probeTarget === "2" ? " is-active-violet" : "") + '" data-sim-probe="2" aria-pressed="' + (s.probeTarget === "2" ? "true" : "false") + '">R₂</button>',
+      '      <button type="button" class="btn sim-ui-btn sim-probe-btn' + (s.probeTarget === "3" ? " is-active-violet" : "") + '" data-sim-probe="3" aria-pressed="' + (s.probeTarget === "3" ? "true" : "false") + '">R₃</button>',
+      "    </div>",
+      "  </div>",
+
+      '  <div class="sim-btn-row sim-actions-bottom">',
+      '    <button type="button" class="btn sim-ui-btn is-success" data-sim-action="record">Catat ke LKPD</button>',
+      '    <button type="button" class="btn sim-ui-btn is-danger-outline" data-sim-action="reset">Reset</button>',
+      "  </div>",
+
+      "</div>"
+    ].join("\n");
+  }
+
+  function updateVisualsOnly(options) {
+    var opts = options || {};
+    var m = computeMetrics(simState);
+
+    buildCircuitDiagram(simState, m);
+    renderToolbarAndFeedback(simState, m);
+    renderMeters(m);
+    renderBarChart(simState, m);
+    syncAnimLoop();
+
+    if (!opts.silent && m.warnLevel > lastWarnLevel) {
+      playSfx("warning");
     }
+    lastWarnLevel = m.warnLevel;
   }
 
-  function renderAll(restoreFocusKey) {
-    var m = computeMetrics(state);
-    syncToolbar();
-    renderMeterStrip(m);
-    buildCircuitDiagram(m);
-    renderRightPanel(restoreFocusKey || lastFocusKey);
-    startAnimationLoop();
+  function renderAll(options) {
+    if (!ensureWorkspaceStructure()) return;
+    renderControls();
+    updateVisualsOnly(options);
   }
 
-  function restoreFocus(focusKey) {
-    if (!focusKey) return;
-    var el = document.querySelector('#screen-simulasi [data-focus-key="' + focusKey + '"]');
-    if (!el) el = document.querySelector('[data-focus-key="' + focusKey + '"]');
-    if (el && typeof el.focus === "function" && !el.hidden && !el.disabled) {
-      try { el.focus(); } catch (err) {}
-    }
-  }
-
-  /* ----------------------------------------------------------------------
-     7. AKSI INTERAKTIF: MODE, SAKLAR, SLIDER, CATAT LKPD & RESET INLINE
-     ---------------------------------------------------------------------- */
-  function setMode(mode) {
-    if (mode !== "seri" && mode !== "paralel" && mode !== "campuran") return;
-    if (state.mode === mode) return;
-    state.mode = mode;
-    playSfx("click");
-    trackInteraction();
-    renderAll(lastFocusKey);
-  }
-
-  function toggleSwitch() {
-    state.switchClosed = !state.switchClosed;
-    playSfx("click");
-    trackInteraction();
-    refreshDynamicAll();
-  }
-
-  function setVariable(key, nextValue) {
-    if (key !== "vSource" && key !== "r1" && key !== "r2" && key !== "r3") return;
-    var clamped = clamp(Math.round(Number(nextValue) || 1), 1, 24);
-    if (state[key] === clamped) return;
-    state[key] = clamped;
-    trackInteraction();
-    refreshDynamicAll();
-  }
-
-  function recordCurrentObservation() {
-    var m = computeMetrics(state);
-    var rec = {
-      id: "obs_" + new Date().getTime() + "_" + Math.floor(Math.random() * 1000),
-      mode: m.mode,
-      modeLabel: getModeLabel(m.mode),
-      switchClosed: m.switchClosed,
-      vSource: round2(m.vSource),
-      r1: round2(m.r1),
-      r2: round2(m.r2),
-      r3: round2(m.r3),
-      rTotal: round2(m.rTotal),
-      iTotal: round2(m.iTotal),
-      pTotal: round2(m.pTotal),
-      v1: round2(m.v1), v2: round2(m.v2), v3: round2(m.v3),
-      i1: round2(m.i1), i2: round2(m.i2), i3: round2(m.i3),
-      p1: round2(m.p1), p2: round2(m.p2), p3: round2(m.p3),
-      note: m.switchClosed ? (m.overload ? "Arus tinggi" : "Normal") : "Saklar terbuka"
+  /* -------------------------------------------------------------------
+     SNAPSHOT, PRESET, SLIDER & RESET
+     ------------------------------------------------------------------- */
+  function buildSnapshot() {
+    var m = computeMetrics(simState);
+    snapshotSeq += 1;
+    return {
+      id: "obs_" + Date.now() + "_" + snapshotSeq,
+      isManual: false,
+      manualNote: "",
+      recordedAt: new Date().toLocaleTimeString("id-ID", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit"
+      }),
+      topology: simState.topology,
+      topologyLabel: topologyLabel(simState.topology),
+      mainSwitch: simState.mainSwitch,
+      voltage: simState.voltage,
+      r1: simState.r1,
+      r2: simState.r2,
+      r3: simState.r3,
+      active1: simState.active1,
+      active2: simState.active2,
+      active3: simState.active3,
+      rTotal: m.rTotal === null ? null : roundNum(m.rTotal, 2),
+      iTotal: roundNum(m.iTotal, 2),
+      pTotal: roundNum(m.pTotal, 1),
+      i1: roundNum(m.i1, 2),
+      i2: roundNum(m.i2, 2),
+      i3: roundNum(m.i3, 2),
+      v1: m.v1 === null ? null : roundNum(m.v1, 2),
+      v2: m.v2 === null ? null : roundNum(m.v2, 2),
+      v3: m.v3 === null ? null : roundNum(m.v3, 2)
     };
-
-    var savedToLkpd = false;
-    if (window.LabLkpd && typeof window.LabLkpd.addObservation === "function") {
-      try {
-        window.LabLkpd.addObservation(rec);
-        savedToLkpd = true;
-      } catch (err) {
-        savedToLkpd = false;
-      }
-    }
-
-    if (!savedToLkpd && window.LabUtils) {
-      var list = window.LabUtils.safeLoad(OBS_FALLBACK_KEY, []);
-      if (!Array.isArray(list)) list = [];
-      list.push(rec);
-      window.LabUtils.safeSave(OBS_FALLBACK_KEY, list);
-    }
-
-    state.recordedCount++;
-    saveState();
-    playSfx("correct");
-    updateFeedback(m);
-    showToast("Data " + rec.modeLabel + " (" + fmt(rec.iTotal, 2) + " A) dicatat ke LKPD!", "success");
-    return rec;
   }
 
-  function performReset() {
-    var prevObsCount = state.recordedCount;
-    state = cloneDefaults();
-    state.recordedCount = prevObsCount;
-    branchPhases = {};
-    saveState();
-    playSfx("click");
-    renderAll("mode-seri");
-    showToast("Simulasi dikembalikan ke pengaturan awal.", "");
-  }
-
-  function confirmReset() {
-    if (window.LabUtils && typeof window.LabUtils.showConfirmModal === "function") {
-      window.LabUtils.showConfirmModal({
-        title: "Reset Eksperimen?",
-        message: "Nilai tegangan, resistor R1-R3, saklar, dan mode akan dikembalikan ke awal. Data yang sudah dicatat di LKPD tetap aman.",
-        confirmLabel: "Ya, Reset Simulasi",
-        cancelLabel: "Batal",
-        confirmClass: "btn-danger",
-        onConfirm: performReset
-      });
+  function applyPreset(presetId) {
+    simState.mainSwitch = true;
+    if (presetId === "s1") {
+      simState.voltage = 12;
+      simState.r1 = 6;
+      simState.r2 = 6;
+      simState.r3 = 6;
+      simState.active1 = true;
+      simState.active2 = true;
+      simState.active3 = true;
+      notify("Skenario 1 aktif: beban identik (6 Ω, 6 Ω, 6 Ω; 12 V).", 2200);
+    } else if (presetId === "s2") {
+      simState.voltage = 12;
+      simState.r1 = 3;
+      simState.r2 = 6;
+      simState.r3 = 12;
+      simState.active1 = true;
+      simState.active2 = true;
+      simState.active3 = true;
+      notify("Skenario 2 aktif: beban berbeda (3 Ω, 6 Ω, 12 Ω; 12 V).", 2200);
+    } else if (presetId === "s3") {
+      simState.active1 = true;
+      simState.active2 = false;
+      simState.active3 = true;
+      notify("Skenario 3 aktif: beban R₂ diputus pada topologi " + topologyLabel(simState.topology) + ".", 2400);
     } else {
-      performReset();
+      return;
     }
+    saveState();
+    playSfx("toggle");
+    renderAll();
   }
 
-  /* ----------------------------------------------------------------------
-     8. EVENT DELEGATION (Mouse, Sentuh IFP & Keyboard Enter/Space)
-     ---------------------------------------------------------------------- */
-  function handleTargetActivate(el) {
-    var fKey = el.getAttribute("data-focus-key");
-    if (fKey) lastFocusKey = fKey;
+  function setNumericParam(key, nextVal) {
+    var min = key === "voltage" ? V_MIN : R_MIN;
+    var max = key === "voltage" ? V_MAX : R_MAX;
+    var unit = key === "voltage" ? "V" : "Ω";
+    var clamped = clampInt(nextVal, min, max, simState[key]);
+    if (clamped === simState[key]) return;
 
-    var mode = el.getAttribute("data-sim-mode");
-    if (mode) {
-      setMode(mode);
+    simState[key] = clamped;
+    saveState();
+
+    var sliderEl = document.getElementById("sim-slider-" + key);
+    if (sliderEl && sliderEl.value !== String(clamped)) {
+      sliderEl.value = String(clamped);
+    }
+    var badgeEl = document.getElementById("sim-badge-" + key);
+    if (badgeEl) {
+      badgeEl.textContent = clamped + " " + unit;
+    }
+
+    updateVisualsOnly();
+  }
+
+  function handleToggleAction(targetEl) {
+    if (targetEl.hasAttribute("data-sim-toggle-switch")) {
+      simState.mainSwitch = !simState.mainSwitch;
+      saveState();
+      playSfx("toggle");
+      updateVisualsOnly();
       return true;
     }
 
-    var pTab = el.getAttribute("data-panel-tab");
-    if (pTab) {
-      if (state.panelTab !== pTab) {
-        state.panelTab = pTab;
-        saveState();
-        playSfx("click");
-        renderRightPanel(fKey);
-      }
+    if (targetEl.hasAttribute("data-sim-toggle-load")) {
+      var idx = parseInt(targetEl.getAttribute("data-sim-toggle-load"), 10);
+      if (idx === 1) simState.active1 = !simState.active1;
+      else if (idx === 2) simState.active2 = !simState.active2;
+      else if (idx === 3) simState.active3 = !simState.active3;
+      else return false;
+
+      saveState();
+      playSfx("toggle");
+      updateVisualsOnly();
       return true;
     }
 
-    var stepVar = el.getAttribute("data-step-var");
-    if (stepVar) {
-      var delta = Number(el.getAttribute("data-step-delta")) || 0;
+    if (targetEl.hasAttribute("data-sim-probe")) {
+      simState.probeTarget = normalizeProbe(targetEl.getAttribute("data-sim-probe"));
+      saveState();
       playSfx("click");
-      setVariable(stepVar, state[stepVar] + delta);
-      return true;
-    }
-
-    var action = el.getAttribute("data-sim-action");
-    if (action === "toggle-switch") {
-      toggleSwitch();
-      return true;
-    }
-    if (action === "record-lkpd") {
-      recordCurrentObservation();
-      return true;
-    }
-    if (action === "reset-sim") {
-      confirmReset();
-      return true;
-    }
-
-    var probeTarget = el.getAttribute("data-probe-target");
-    if (probeTarget) {
-      state.probeTarget = probeTarget;
-      state.probeArmed = false;
-      playSfx("click");
-      trackInteraction();
-      refreshDynamicAll();
+      renderAll();
       return true;
     }
 
     return false;
   }
 
-  function bindEvents() {
-    if (listenersBound) return;
-    listenersBound = true;
-
-    document.addEventListener("click", function (e) {
-      var screen = document.getElementById("screen-simulasi") || document.querySelector('[data-screen="simulasi"]');
-      if (!screen || !window.LabUtils) return;
-      if (!window.LabUtils.findClosest(e.target, "#screen-simulasi, [data-screen=\"simulasi\"]")) return;
-
-      var target = window.LabUtils.findClosest(
-        e.target,
-        "[data-sim-mode], [data-panel-tab], [data-step-var], [data-sim-action], [data-probe-target]"
-      );
-      if (target) {
-        handleTargetActivate(target);
-      }
-    });
-
-    document.addEventListener("input", function (e) {
-      var slider = e.target;
-      if (!slider || !slider.getAttribute) return;
-      var varKey = slider.getAttribute("data-slider-var");
-      if (!varKey) return;
-      lastFocusKey = slider.getAttribute("data-focus-key") || "";
-      setVariable(varKey, slider.value);
-    });
-
-    document.addEventListener("change", function (e) {
-      var slider = e.target;
-      if (!slider || !slider.getAttribute) return;
-      var varKey = slider.getAttribute("data-slider-var");
-      if (!varKey) return;
-      playSfx("click");
-      setVariable(varKey, slider.value);
-    });
-
-    document.addEventListener("keydown", function (e) {
-      var key = e.key || e.keyCode;
-      if (key !== "Enter" && key !== " " && key !== 13 && key !== 32) return;
-      var active = e.target;
-      if (!active || !active.getAttribute) return;
-      if (active.tagName && active.tagName.toUpperCase() === "BUTTON") return;
-      var hotspot = window.LabUtils && window.LabUtils.findClosest(active, ".circuit-hotspot");
-      if (hotspot) {
-        if (e.preventDefault) e.preventDefault();
-        handleTargetActivate(hotspot);
-      }
-    });
-  }
-
-  /* ----------------------------------------------------------------------
-     9. SIKLUS HIDUP & API PUBLIK
-     ---------------------------------------------------------------------- */
-  function init() {
-    checkReducedMotion();
-    if (!initialized) {
-      initialized = true;
-      loadState();
-      bindEvents();
+  function resetExperiment(skipModal) {
+    function doReset() {
+      simState = cloneState(DEFAULT_STATE);
+      lastWarnLevel = 0;
+      saveState();
+      renderAll({ silent: true });
+      playSfx("reset");
+      notify("Simulasi direset ke kondisi awal.", 2000);
     }
-    var screen = ensureShellMarkup();
-    if (!screen) return;
-    renderAll("");
-  }
 
-  function onEnter() {
-    checkReducedMotion();
-    if (!initialized) {
-      init();
+    if (!skipModal && window.LabApp && typeof window.LabApp.showConfirmModal === "function") {
+      window.LabApp.showConfirmModal({
+        title: "Reset Eksperimen?",
+        message: "Pengaturan topologi, tegangan, hambatan, dan sakelar akan dikembalikan ke awal. Data di LKPD tetap aman.",
+        confirmText: "Ya, Reset",
+        cancelText: "Batal",
+        onConfirm: doReset
+      });
     } else {
-      refreshDynamicAll();
-      startAnimationLoop();
+      doReset();
     }
   }
 
-  function onLeave() {
-    stopAnimationLoop();
+  /* -------------------------------------------------------------------
+     BINDING EVENT
+     ------------------------------------------------------------------- */
+  function bindEvents() {
+    var screen = document.querySelector('[data-screen="simulasi"]');
+    if (!screen) return;
+
+    screen.addEventListener("input", function (event) {
+      var el = event.target;
+      if (!el || !el.hasAttribute || !el.hasAttribute("data-sim-slider")) return;
+      var key = el.getAttribute("data-sim-slider");
+      if (key === "voltage" || key === "r1" || key === "r2" || key === "r3") {
+        setNumericParam(key, el.value);
+      }
+    });
+
+    screen.addEventListener("click", function (event) {
+      if (!event.target || typeof event.target.closest !== "function") return;
+
+      var viewBtn = event.target.closest("[data-sim-view]");
+      if (viewBtn && !viewBtn.disabled) {
+        var nextView = viewBtn.getAttribute("data-sim-view") === "diagram" ? "diagram" : "real";
+        if (nextView !== simState.viewMode) {
+          simState.viewMode = nextView;
+          saveState();
+          playSfx("toggle");
+          updateVisualsOnly({ silent: true });
+        }
+        return;
+      }
+
+      var svgInteractive = event.target.closest(
+        "[data-sim-toggle-switch], [data-sim-toggle-load], [data-sim-probe]"
+      );
+      if (svgInteractive && !svgInteractive.disabled) {
+        handleToggleAction(svgInteractive);
+        return;
+      }
+
+      var topoBtn = event.target.closest("[data-sim-topo]");
+      if (topoBtn && !topoBtn.disabled) {
+        var nextTopo = normalizeTopology(topoBtn.getAttribute("data-sim-topo"));
+        if (nextTopo !== simState.topology) {
+          simState.topology = nextTopo;
+          saveState();
+          playSfx("toggle");
+          renderAll();
+        }
+        return;
+      }
+
+      if (event.target.closest("[data-sim-toggle-type]")) {
+        simState.loadType = simState.loadType === "lamp" ? "resistor" : "lamp";
+        saveState();
+        playSfx("toggle");
+        renderAll();
+        return;
+      }
+
+      if (event.target.closest("[data-sim-toggle-flow]")) {
+        simState.flowMode = simState.flowMode === "conventional" ? "electron" : "conventional";
+        saveState();
+        playSfx("toggle");
+        updateVisualsOnly({ silent: true });
+        return;
+      }
+
+      var presetBtn = event.target.closest("[data-sim-preset]");
+      if (presetBtn && !presetBtn.disabled) {
+        applyPreset(presetBtn.getAttribute("data-sim-preset"));
+        return;
+      }
+
+      var stepBtn = event.target.closest("[data-sim-step]");
+      if (stepBtn && !stepBtn.disabled) {
+        var parts = String(stepBtn.getAttribute("data-sim-step")).split(":");
+        var key = parts[0];
+        var delta = parseInt(parts[1], 10);
+        if ((key === "voltage" || key === "r1" || key === "r2" || key === "r3") && !isNaN(delta)) {
+          setNumericParam(key, simState[key] + delta);
+          playSfx("click");
+        }
+        return;
+      }
+
+      var chartBtn = event.target.closest("[data-sim-chart]");
+      if (chartBtn && !chartBtn.disabled) {
+        simState.chartMode = normalizeChartMode(chartBtn.getAttribute("data-sim-chart"));
+        saveState();
+        playSfx("click");
+        renderBarChart(simState, computeMetrics(simState));
+        return;
+      }
+
+      var actBtn = event.target.closest("[data-sim-action]");
+      if (actBtn && !actBtn.disabled) {
+        var act = actBtn.getAttribute("data-sim-action");
+        if (act === "record") {
+          if (window.LabLkpd && typeof window.LabLkpd.addRecord === "function") {
+            window.LabLkpd.addRecord(buildSnapshot());
+          } else {
+            notify("Modul LKPD belum siap. Coba muat ulang halaman.", 2400);
+          }
+        } else if (act === "reset") {
+          resetExperiment(false);
+        }
+      }
+    });
+
+    screen.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter" && event.key !== " " && event.key !== "Spacebar") return;
+      var el = event.target;
+      if (!el || !el.tagName) return;
+      var tag = el.tagName.toLowerCase();
+      if (tag === "button" || tag === "input" || tag === "select") return;
+      if (
+        el.hasAttribute("data-sim-toggle-switch") ||
+        el.hasAttribute("data-sim-toggle-load") ||
+        el.hasAttribute("data-sim-probe")
+      ) {
+        event.preventDefault();
+        handleToggleAction(el);
+      }
+    });
+
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) stopAnimLoop();
+      else syncAnimLoop();
+    });
+
+    if (typeof window.matchMedia === "function") {
+      reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+      if (reducedMotionQuery && typeof reducedMotionQuery.addEventListener === "function") {
+        reducedMotionQuery.addEventListener("change", syncAnimLoop);
+      } else if (reducedMotionQuery && typeof reducedMotionQuery.addListener === "function") {
+        reducedMotionQuery.addListener(syncAnimLoop);
+      }
+    }
+
+    if (window.LabApp && typeof window.LabApp.onStepChange === "function") {
+      window.LabApp.onStepChange(function (stepId) {
+        currentStepId = stepId;
+        if (stepId === "simulasi") updateVisualsOnly({ silent: true });
+        else stopAnimLoop();
+      });
+    }
   }
 
-  return {
-    init: init,
-    onEnter: onEnter,
-    onLeave: onLeave,
-    getState: function () { return state; },
-    getMetrics: function () { return computeMetrics(state); },
-    setMode: setMode,
-    toggleSwitch: toggleSwitch,
-    setVariable: setVariable,
-    resetExperiment: confirmReset,
-    recordCurrentObservation: recordCurrentObservation,
-    getFallbackObservations: function () {
-      return (window.LabUtils && window.LabUtils.safeLoad(OBS_FALLBACK_KEY, [])) || [];
-    },
-    clearFallbackObservations: function () {
-      if (window.LabUtils) window.LabUtils.safeSave(OBS_FALLBACK_KEY, []);
-    }
+  window.LabSimulation = {
+    getSnapshot: buildSnapshot,
+    getState: function () { return cloneState(simState); },
+    getMetrics: function () { return computeMetrics(simState); },
+    applyPreset: applyPreset,
+    reset: function () { resetExperiment(true); },
+    render: function () { renderAll({ silent: true }); }
   };
+
+  function init() {
+    loadState();
+    if (window.LabApp && typeof window.LabApp.getState === "function" && window.LabApp.STEPS) {
+      var st = window.LabApp.getState();
+      var stepObj = window.LabApp.STEPS[st.currentStepIndex];
+      if (stepObj && stepObj.id) currentStepId = stepObj.id;
+    }
+    lastWarnLevel = computeMetrics(simState).warnLevel;
+    renderAll({ silent: true });
+    bindEvents();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
 })();
