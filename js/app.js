@@ -1,8 +1,8 @@
 /* =====================================================================
    Lab Maya: Paginasi Zero-Scroll Halaman Teori (js/theory-pagination.js)
    - Desktop / Laptop / IFP 16:9: 2 halaman (Konsep Dasar | Topologi 3 Kolom)
-   - Portrait sempit (<= 720px): 4 halaman (Konsep Dasar | 1 kartu/halaman)
-   - Non-destruktif (memindahkan node asli), dukungan keyboard & sentuh IFP
+   - Layar sempit (<= 760px) / tablet portrait (<= 900px): 4 halaman (1 kartu/hal)
+   - Non-destruktif (memindahkan node asli), bebas loop MutationObserver
    - Aman Iframe Sandbox, ES5 murni (Chrome 64+ / Safari 12+)
    ===================================================================== */
 
@@ -16,6 +16,7 @@
   var origParts = null;
   var lockedAncestors = [];
   var isMutating = false;
+  var stepHookBound = false;
   var resizeTimer = null;
   var panelObserver = null;
   var parentObserver = null;
@@ -41,17 +42,21 @@
   function isNarrowPortrait() {
     var vw = window.innerWidth || document.documentElement.clientWidth || 1280;
     var vh = window.innerHeight || document.documentElement.clientHeight || 720;
-    return vw <= 720 && vh > vw;
+    return vw <= 760 || (vw <= 900 && vh > vw);
   }
 
   function isPanelVisible(panel) {
     if (!panel || panel.hidden) return false;
+    var st = null;
     try {
-      var st = window.getComputedStyle(panel);
-      if (st && st.display === "none") return false;
+      st = window.getComputedStyle(panel);
+      if (st && (st.display === "none" || st.visibility === "hidden")) {
+        return false;
+      }
     } catch (err) {
-      /* Abaikan */
+      /* Abaikan jika getComputedStyle tidak tersedia */
     }
+    if (st && st.position === "fixed") return true;
     return panel.offsetParent !== null;
   }
 
@@ -76,34 +81,158 @@
     return 0;
   }
 
-  /* Pastikan rantai ancestor hingga .stage-body terkunci saat tab Teori tampil */
-  function clearAncestorLocks() {
-    var i;
-    for (i = 0; i < lockedAncestors.length; i++) {
-      if (lockedAncestors[i] && lockedAncestors[i].classList) {
-        lockedAncestors[i].classList.remove("theory-ancestor-lock");
-      }
-    }
-    lockedAncestors = [];
+  /* -------------------------------------------------------------------
+     MANAJEMEN OBSERVER & KUNCI ANCESTOR (ANTI INFINITE LOOP)
+     ------------------------------------------------------------------- */
+  function disconnectObservers() {
+    if (panelObserver) panelObserver.disconnect();
+    if (parentObserver) parentObserver.disconnect();
   }
 
-  function syncAncestorLocks(panel) {
-    clearAncestorLocks();
-    if (!isPanelVisible(panel)) return;
+  function connectObservers(panel) {
+    if (typeof MutationObserver !== "function" || !panel) return;
 
+    disconnectObservers();
+
+    if (!panelObserver) {
+      panelObserver = new MutationObserver(function (mutations) {
+        if (isMutating) return;
+        var p = findTheoryPanel();
+        if (!p) return;
+
+        var needRebuild = false;
+        var needLockSync = false;
+        var i;
+        for (i = 0; i < mutations.length; i++) {
+          if (mutations[i].type === "childList") {
+            if (!p.querySelector('[data-theory-pager="1"]')) {
+              needRebuild = true;
+            }
+          } else if (mutations[i].type === "attributes") {
+            needLockSync = true;
+          }
+        }
+        if (needRebuild) {
+          initOrRefresh(true);
+        } else if (needLockSync) {
+          syncAncestorLocks(p);
+          if (
+            origParts &&
+            origParts.mode === "generic" &&
+            isPanelVisible(p) &&
+            !p.querySelector('[data-theory-pager="1"]')
+          ) {
+            initOrRefresh(false);
+          }
+        }
+      });
+    }
+
+    panelObserver.observe(panel, {
+      attributes: true,
+      attributeFilter: ["hidden", "class", "style"],
+      childList: true
+    });
+
+    if (panel.parentElement) {
+      if (!parentObserver) {
+        parentObserver = new MutationObserver(function () {
+          if (isMutating) return;
+          var p = findTheoryPanel();
+          if (!p) return;
+          syncAncestorLocks(p);
+          if (
+            origParts &&
+            origParts.mode === "generic" &&
+            isPanelVisible(p) &&
+            !p.querySelector('[data-theory-pager="1"]')
+          ) {
+            initOrRefresh(false);
+          }
+        });
+      }
+      var ancestor = panel.parentElement;
+      while (
+        ancestor &&
+        ancestor !== document.body &&
+        ancestor !== document.documentElement
+      ) {
+        parentObserver.observe(ancestor, {
+          attributes: true,
+          attributeFilter: ["hidden", "class", "style"]
+        });
+        if (ancestor.classList && ancestor.classList.contains("stage-body")) {
+          break;
+        }
+        ancestor = ancestor.parentElement;
+      }
+    }
+  }
+
+  function getDesiredLockAncestors(panel) {
+    var desired = [];
+    if (!panel || !isPanelVisible(panel)) return desired;
     var node = panel.parentElement;
     while (node && node !== document.body && node !== document.documentElement) {
       if (node.classList) {
-        node.classList.add("theory-ancestor-lock");
-        lockedAncestors.push(node);
+        desired.push(node);
       }
       if (node.classList && node.classList.contains("stage-body")) {
         break;
       }
       node = node.parentElement;
     }
+    return desired;
   }
 
+  /* Diffing class + disconnect observer sementara mencegah loop microtask */
+  function syncAncestorLocks(panel) {
+    var manageObservers = !isMutating;
+    if (manageObservers) {
+      isMutating = true;
+      disconnectObservers();
+    }
+
+    var changed = false;
+    try {
+      var desired = getDesiredLockAncestors(panel);
+      var i;
+      for (i = 0; i < lockedAncestors.length; i++) {
+        var oldEl = lockedAncestors[i];
+        if (
+          oldEl &&
+          desired.indexOf(oldEl) === -1 &&
+          oldEl.classList &&
+          oldEl.classList.contains("theory-ancestor-lock")
+        ) {
+          oldEl.classList.remove("theory-ancestor-lock");
+          changed = true;
+        }
+      }
+      for (i = 0; i < desired.length; i++) {
+        var newEl = desired[i];
+        if (
+          newEl &&
+          newEl.classList &&
+          !newEl.classList.contains("theory-ancestor-lock")
+        ) {
+          newEl.classList.add("theory-ancestor-lock");
+          changed = true;
+        }
+      }
+      lockedAncestors = desired;
+    } finally {
+      if (manageObservers) {
+        isMutating = false;
+        if (panel) connectObservers(panel);
+      }
+    }
+    return changed;
+  }
+
+  /* -------------------------------------------------------------------
+     UTILITAS EKSTRAKSI & PENYUSUNAN SUB-HALAMAN
+     ------------------------------------------------------------------- */
   function ensureSvgAspectRatio(container) {
     if (!container) return;
     var svgs = container.querySelectorAll(".theory-diagram-box svg");
@@ -127,7 +256,10 @@
   function containsAny(container, targets) {
     var i;
     for (i = 0; i < targets.length; i++) {
-      if (targets[i] && (container === targets[i] || container.contains(targets[i]))) {
+      if (
+        targets[i] &&
+        (container === targets[i] || container.contains(targets[i]))
+      ) {
         return true;
       }
     }
@@ -234,7 +366,10 @@
       dot.type = "button";
       dot.className = "theory-page-dot";
       dot.setAttribute("data-theory-jump", String(i));
-      dot.setAttribute("aria-label", "Buka halaman " + (i + 1) + ": " + labels[i].longLabel);
+      dot.setAttribute(
+        "aria-label",
+        "Buka halaman " + (i + 1) + ": " + labels[i].longLabel
+      );
       dot.textContent = labels[i].shortLabel;
       dotsWrap.appendChild(dot);
     }
@@ -277,7 +412,8 @@
 
     var indicator = panel.querySelector("[data-theory-indicator]");
     if (indicator) {
-      indicator.textContent = "Halaman " + (currentPage + 1) + " dari " + totalPages;
+      indicator.textContent =
+        "Halaman " + (currentPage + 1) + " dari " + totalPages;
     }
 
     var dots = panel.querySelectorAll("[data-theory-jump]");
@@ -371,21 +507,22 @@
           pageIdx += 1;
         }
       } else {
-        /* Pastikan semua kartu kembali berada di dalam .theory-grid asli */
         for (i = 0; i < parts.cards.length; i++) {
           parts.grid.appendChild(parts.cards[i]);
         }
         ensureSvgAspectRatio(parts.grid);
         stage.appendChild(
           buildSubpageEl(
-            "Bagian " + (pageIdx + 1) + " · Perbandingan Rangkaian Seri, Paralel & Campuran",
+            "Bagian " +
+              (pageIdx + 1) +
+              " · Perbandingan Rangkaian Seri, Paralel & Campuran",
             "is-topologies",
             [parts.grid],
             pageIdx
           )
         );
         labels.push({
-          shortLabel: (pageIdx + 1) + ". Jenis Rangkaian",
+          shortLabel: pageIdx + 1 + ". Jenis Rangkaian",
           longLabel: "Jenis Rangkaian"
         });
         pageIdx += 1;
@@ -402,15 +539,29 @@
   }
 
   function buildGenericPager(panel, parts) {
-    if (!parts.blocks || !parts.blocks.length) return;
+    if (!parts.blocks || !parts.blocks.length) {
+      currentMode = "";
+      return;
+    }
 
-    /* Jika panel belum terlihat, biarkan sampai terlihat agar tinggi terukur akurat */
-    if (!isPanelVisible(panel)) return;
+    /* Tunda sampai panel terlihat agar tinggi dapat diukur akurat */
+    if (!isPanelVisible(panel)) {
+      currentMode = "";
+      return;
+    }
 
     restoreGenericBlocks(panel, parts.blocks);
+    panel.classList.add("theory-is-paginated");
     syncAncestorLocks(panel);
 
-    var availH = panel.clientHeight - 86;
+    var measuredH = panel.clientHeight;
+    if (!measuredH || measuredH < 180) {
+      var stageBody = document.querySelector(".stage-body");
+      if (stageBody && stageBody.clientHeight > 120) {
+        measuredH = stageBody.clientHeight - 56;
+      }
+    }
+    var availH = measuredH - 86;
     if (availH < 180) availH = 260;
 
     var groups = [];
@@ -464,95 +615,48 @@
     updatePagerUI(panel, false);
   }
 
-  function disconnectObservers() {
-    if (panelObserver) panelObserver.disconnect();
-    if (parentObserver) parentObserver.disconnect();
-  }
-
-  function connectObservers(panel) {
-    if (typeof MutationObserver !== "function" || !panel) return;
-
-    if (!panelObserver) {
-      panelObserver = new MutationObserver(function (mutations) {
-        if (isMutating) return;
-        var needRebuild = false;
-        var needLockSync = false;
-        var i;
-        for (i = 0; i < mutations.length; i++) {
-          if (mutations[i].type === "childList") {
-            if (!panel.querySelector('[data-theory-pager="1"]')) {
-              needRebuild = true;
-            }
-          } else if (mutations[i].type === "attributes") {
-            needLockSync = true;
-          }
-        }
-        if (needRebuild) {
-          initOrRefresh(true);
-        } else if (needLockSync) {
-          syncAncestorLocks(panel);
-          if (origParts && origParts.mode === "generic" && !panel.querySelector('[data-theory-pager="1"]')) {
+  function bindStepHook() {
+    if (stepHookBound) return;
+    if (window.LabApp && typeof window.LabApp.onStepChange === "function") {
+      stepHookBound = true;
+      window.LabApp.onStepChange(function () {
+        window.setTimeout(function () {
+          var p = findTheoryPanel();
+          if (!p) return;
+          syncAncestorLocks(p);
+          if (isPanelVisible(p) && !p.querySelector('[data-theory-pager="1"]')) {
             initOrRefresh(false);
           }
-        }
+        }, 0);
       });
-    }
-
-    panelObserver.observe(panel, {
-      attributes: true,
-      attributeFilter: ["hidden", "class", "style"],
-      childList: true
-    });
-
-    if (panel.parentElement) {
-      if (!parentObserver) {
-        parentObserver = new MutationObserver(function () {
-          if (isMutating) return;
-          var p = findTheoryPanel();
-          if (p) syncAncestorLocks(p);
-        });
-      }
-      var ancestor = panel.parentElement;
-      while (ancestor && ancestor !== document.body && ancestor !== document.documentElement) {
-        parentObserver.observe(ancestor, {
-          attributes: true,
-          attributeFilter: ["hidden", "class", "style"]
-        });
-        if (ancestor.classList && ancestor.classList.contains("stage-body")) {
-          break;
-        }
-        ancestor = ancestor.parentElement;
-      }
     }
   }
 
   function initOrRefresh(forceExtract) {
     var panel = findTheoryPanel();
     if (!panel) return;
-
-    var desiredMode = "";
-    var hasPager = Boolean(panel.querySelector('[data-theory-pager="1"]'));
+    bindStepHook();
 
     if (isMutating) return;
     isMutating = true;
     disconnectObservers();
 
     try {
+      var hasPager = Boolean(panel.querySelector('[data-theory-pager="1"]'));
       if (forceExtract || !origParts || !hasPager) {
         origParts = extractOriginalParts(panel);
         currentMode = "";
       }
 
       if (origParts.mode === "structured") {
-        desiredMode = isNarrowPortrait() ? "portrait" : "landscape";
-        if (desiredMode !== currentMode || !panel.querySelector('[data-theory-pager="1"]')) {
+        var desiredMode = isNarrowPortrait() ? "portrait" : "landscape";
+        if (desiredMode !== currentMode || !hasPager) {
           currentMode = desiredMode;
           buildStructuredPager(panel, origParts, desiredMode);
         }
       } else {
-        desiredMode = "generic";
-        if (desiredMode !== currentMode || !panel.querySelector('[data-theory-pager="1"]')) {
-          currentMode = desiredMode;
+        if (currentMode !== "generic" || !hasPager) {
+          currentMode = "generic";
           buildGenericPager(panel, origParts);
         }
       }
@@ -581,8 +685,8 @@
 
       var prevBtn = event.target.closest("[data-theory-prev]");
       if (prevBtn && !prevBtn.disabled) {
-        var wasAtSecond = currentPage === 1;
-        goToPage(currentPage - 1, wasAtSecond);
+        var willDisablePrev = currentPage === 1;
+        goToPage(currentPage - 1, willDisablePrev);
         return;
       }
 
@@ -601,8 +705,13 @@
       }
 
       /* Sinkronkan kunci induk saat user berpindah tab atau layar */
-      if (event.target.closest('[role="tab"], [data-tab], [data-panduan-tab], [data-nav-target]')) {
+      if (
+        event.target.closest(
+          '[role="tab"], [data-tab], [data-panduan-tab], [data-nav-target]'
+        )
+      ) {
         window.setTimeout(function () {
+          bindStepHook();
           var p = findTheoryPanel();
           if (p) {
             syncAncestorLocks(p);
@@ -614,10 +723,18 @@
       }
     });
 
-    /* Navigasi panah kiri/kanan keyboard saat fokus berada di panel teori */
+    /* Navigasi keyboard panah kiri/kanan & Home/End di dalam panel teori */
     document.addEventListener("keydown", function (event) {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      var key = event.key;
+      if (
+        key !== "ArrowLeft" &&
+        key !== "ArrowRight" &&
+        key !== "Home" &&
+        key !== "End"
+      ) {
+        return;
+      }
 
       var panel = findTheoryPanel();
       if (!isPanelVisible(panel) || totalPages <= 1) return;
@@ -625,12 +742,19 @@
       var target = event.target;
       if (target && panel.contains(target)) {
         var tag = target.tagName ? target.tagName.toLowerCase() : "";
-        if (tag === "input" || tag === "textarea" || tag === "select" || target.isContentEditable) {
+        if (
+          tag === "input" ||
+          tag === "textarea" ||
+          tag === "select" ||
+          target.isContentEditable
+        ) {
           return;
         }
         event.preventDefault();
-        if (event.key === "ArrowLeft") goToPage(currentPage - 1, true);
-        if (event.key === "ArrowRight") goToPage(currentPage + 1, true);
+        if (key === "ArrowLeft") goToPage(currentPage - 1, true);
+        else if (key === "ArrowRight") goToPage(currentPage + 1, true);
+        else if (key === "Home") goToPage(0, true);
+        else if (key === "End") goToPage(totalPages - 1, true);
       }
     });
 
@@ -654,35 +778,27 @@
 
     window.addEventListener("resize", handleViewportChange);
     window.addEventListener("orientationchange", handleViewportChange);
-
-    if (window.LabApp && typeof window.LabApp.onStepChange === "function") {
-      window.LabApp.onStepChange(function () {
-        window.setTimeout(function () {
-          var p = findTheoryPanel();
-          if (!p) return;
-          syncAncestorLocks(p);
-          if (isPanelVisible(p) && !p.querySelector('[data-theory-pager="1"]')) {
-            initOrRefresh(false);
-          }
-        }, 0);
-      });
-    }
+    bindStepHook();
   }
 
   function getOverflowReport() {
     var panel = findTheoryPanel();
-    if (!panel) return [];
+    if (!panel || !isPanelVisible(panel)) return [];
     var targets = [panel];
-    var extra = panel.querySelectorAll(".theory-pager, .theory-pager-stage, .theory-subpage:not([hidden]), .theory-subpage-body");
+    var extra = panel.querySelectorAll(
+      ".theory-pager, .theory-pager-stage, .theory-subpage:not([hidden]), .theory-subpage:not([hidden]) .theory-subpage-body"
+    );
     var i;
     for (i = 0; i < extra.length; i++) {
-      if (extra[i].offsetParent !== null) targets.push(extra[i]);
+      if (isPanelVisible(extra[i])) targets.push(extra[i]);
     }
     var issues = [];
     for (i = 0; i < targets.length; i++) {
       var el = targets[i];
-      if (el.offsetParent === null) continue;
-      if (el.scrollHeight > el.clientHeight + 2 || el.scrollWidth > el.clientWidth + 2) {
+      if (
+        el.scrollHeight > el.clientHeight + 2 ||
+        el.scrollWidth > el.clientWidth + 2
+      ) {
         issues.push({
           el: el.id || el.className,
           overflowY: el.scrollHeight - el.clientHeight,
@@ -695,8 +811,12 @@
 
   /* API publik untuk inspeksi & uji audit */
   window.LabTheoryPager = {
-    goToPage: function (idx) { goToPage(idx, false); },
-    refresh: function () { initOrRefresh(true); },
+    goToPage: function (idx) {
+      goToPage(idx, false);
+    },
+    refresh: function () {
+      initOrRefresh(true);
+    },
     getState: function () {
       return {
         currentPage: currentPage,
