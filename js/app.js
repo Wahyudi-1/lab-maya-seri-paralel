@@ -1,7 +1,8 @@
 /* =====================================================================
    Lab Maya: Rangkaian Listrik Seri dan Paralel
    Modul Utama SPA — Navigasi, State Terpusat, Cover, Panduan & Kreator
-   100% Offline, Aman Iframe Sandbox, Kompatibel Chrome 64+ / IFP
+   Versi Diperbaiki (Mencakup Hardening Tahap 3E & Guard Lintas Browser)
+   100% Offline, Aman Iframe Sandbox, Kompatibel Chrome 64+ / Safari 12+
    ===================================================================== */
 
 (function () {
@@ -34,6 +35,7 @@
   var toastTimer = null;
   var confirmCallback = null;
   var lastFocusedBeforeModal = null;
+  var lastErrorToastAt = 0;
 
   /* -------------------------------------------------------------------
      UTILITAS KEAMANAN & PENYIMPANAN (Aman di Iframe Sandbox)
@@ -45,6 +47,13 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
+  }
+
+  function sanitizeSelectorToken(value) {
+    return String(value === null || value === undefined ? "" : value).replace(
+      /[^a-zA-Z0-9_-]/g,
+      ""
+    );
   }
 
   function safeSave(key, value) {
@@ -59,9 +68,22 @@
   function safeLoad(key, fallback) {
     try {
       var raw = window.localStorage.getItem(key);
-      return raw ? JSON.parse(raw) : fallback;
+      if (raw === null || raw === undefined || raw === "") {
+        return fallback;
+      }
+      return JSON.parse(raw);
     } catch (err) {
       return fallback;
+    }
+  }
+
+  function syncAudioModuleMuted() {
+    if (window.LabAudio && typeof window.LabAudio.setMuted === "function") {
+      try {
+        window.LabAudio.setMuted(state.audioMuted);
+      } catch (err) {
+        /* Abaikan jika konteks audio belum tersedia */
+      }
     }
   }
 
@@ -69,6 +91,7 @@
     if (state.audioMuted) return;
     if (window.LabAudio && typeof window.LabAudio[name] === "function") {
       try {
+        syncAudioModuleMuted();
         window.LabAudio[name]();
       } catch (err) {
         /* Abaikan bila AudioContext dibatasi perangkat */
@@ -82,12 +105,18 @@
   function showToast(message, durationMs) {
     var toast = document.getElementById("stage-toast");
     if (!toast) return;
-    var dur = typeof durationMs === "number" ? durationMs : 2600;
-    toast.textContent = String(message || "");
+    var text = String(message === null || message === undefined ? "" : message);
+    if (!text) return;
+
+    var dur = typeof durationMs === "number" && durationMs > 0 ? durationMs : 2600;
+    toast.textContent = text;
     toast.hidden = false;
-    if (toastTimer) window.clearTimeout(toastTimer);
+    if (toastTimer) {
+      window.clearTimeout(toastTimer);
+    }
     toastTimer = window.setTimeout(function () {
       toast.hidden = true;
+      toastTimer = null;
     }, dur);
   }
 
@@ -96,7 +125,11 @@
     if (!modal || modal.hidden) return;
     modal.hidden = true;
     confirmCallback = null;
-    if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === "function") {
+
+    if (
+      lastFocusedBeforeModal &&
+      typeof lastFocusedBeforeModal.focus === "function"
+    ) {
       try {
         lastFocusedBeforeModal.focus();
       } catch (err) {
@@ -144,24 +177,52 @@
     okBtn.addEventListener("click", function () {
       var cb = confirmCallback;
       closeConfirmModal();
-      if (cb) cb();
+      if (cb) {
+        try {
+          cb();
+        } catch (err) {
+          showToast(
+            "Terjadi kendala saat menjalankan tindakan. Silakan coba lagi.",
+            2800
+          );
+        }
+      }
     });
 
     modal.addEventListener("click", function (event) {
       if (event.target === modal) {
+        playSfx("click");
         closeConfirmModal();
       }
     });
 
     document.addEventListener("keydown", function (event) {
-      if (event.key === "Escape" && !modal.hidden) {
+      if (modal.hidden) return;
+
+      if (event.key === "Escape" || event.key === "Esc") {
+        event.preventDefault();
+        playSfx("click");
         closeConfirmModal();
+        return;
+      }
+
+      /* Focus trap agar Tab / Shift+Tab tetap di dalam dialog modal */
+      if (event.key === "Tab") {
+        var focusables = [cancelBtn, okBtn];
+        var activeIdx = focusables.indexOf(document.activeElement);
+        if (event.shiftKey && (activeIdx === 0 || activeIdx === -1)) {
+          event.preventDefault();
+          okBtn.focus();
+        } else if (!event.shiftKey && (activeIdx === 1 || activeIdx === -1)) {
+          event.preventDefault();
+          cancelBtn.focus();
+        }
       }
     });
   }
 
   /* -------------------------------------------------------------------
-     TOGGLE AUDIO (TERINTEGRASI AMAN DENGAN js/audio.js PADA TAHAP 3E)
+     TOGGLE AUDIO (TERINTEGRASI AMAN DENGAN js/audio.js)
      ------------------------------------------------------------------- */
   function syncAudioButtonUI() {
     var btn = document.getElementById("btn-audio-toggle");
@@ -182,23 +243,22 @@
 
   function setAudioMuted(muted, silentNotice) {
     state.audioMuted = Boolean(muted);
-    if (window.LabAudio && typeof window.LabAudio.setMuted === "function") {
-      window.LabAudio.setMuted(state.audioMuted);
-    }
+    syncAudioModuleMuted();
     safeSave(STORAGE_KEYS.audioMuted, state.audioMuted);
     syncAudioButtonUI();
     if (!silentNotice) {
       if (!state.audioMuted) playSfx("click");
-      showToast(state.audioMuted ? "Efek suara dimatikan" : "Efek suara diaktifkan", 1800);
+      showToast(
+        state.audioMuted ? "Efek suara dimatikan" : "Efek suara diaktifkan",
+        1800
+      );
     }
   }
 
   function bindAudioToggle() {
     var saved = safeLoad(STORAGE_KEYS.audioMuted, false);
     state.audioMuted = Boolean(saved);
-    if (window.LabAudio && typeof window.LabAudio.setMuted === "function") {
-      window.LabAudio.setMuted(state.audioMuted);
-    }
+    syncAudioModuleMuted();
     syncAudioButtonUI();
 
     var btn = document.getElementById("btn-audio-toggle");
@@ -212,7 +272,8 @@
      NAVIGASI SPA & INDIKATOR PROGRES (STATE TETAP TERSIMPAN)
      ------------------------------------------------------------------- */
   function updateLkpdBadge(count) {
-    state.observationCount = Number(count) || 0;
+    var num = Number(count);
+    state.observationCount = isNaN(num) || num < 0 ? 0 : Math.floor(num);
     var badge = document.getElementById("lkpd-count-badge");
     if (badge) {
       badge.textContent = state.observationCount + " data tercatat";
@@ -261,7 +322,10 @@
       var target = pills[i].getAttribute("data-nav-target");
       var isActive = target === stepId;
       pills[i].classList.toggle("is-active", isActive);
-      pills[i].classList.toggle("is-visited", Boolean(state.visitedSteps[target]) && !isActive);
+      pills[i].classList.toggle(
+        "is-visited",
+        Boolean(state.visitedSteps[target]) && !isActive
+      );
       if (isActive) {
         pills[i].setAttribute("aria-current", "step");
       } else {
@@ -274,12 +338,14 @@
     if (prevBtn) prevBtn.disabled = index === 0;
     if (nextBtn) {
       nextBtn.disabled = index === STEPS.length - 1;
-      nextBtn.textContent = index === STEPS.length - 1 ? "Halaman Akhir" : "Berikutnya →";
+      nextBtn.textContent =
+        index === STEPS.length - 1 ? "Halaman Akhir" : "Berikutnya →";
     }
 
     var stageBody = document.getElementById("stage-body");
     if (stageBody) {
       stageBody.scrollTop = 0;
+      stageBody.scrollLeft = 0;
     }
 
     if (!opts.silent) {
@@ -297,8 +363,9 @@
 
   function bindNavigationEvents() {
     document.addEventListener("click", function (event) {
+      if (!event.target || typeof event.target.closest !== "function") return;
       var targetBtn = event.target.closest("[data-nav-target]");
-      if (!targetBtn) return;
+      if (!targetBtn || targetBtn.disabled) return;
       var targetStep = targetBtn.getAttribute("data-nav-target");
       if (targetStep) {
         goToStep(targetStep);
@@ -329,21 +396,27 @@
      TAB MANAGEMENT (Aksesibel Keyboard & Sentuh, Menyimpan Tab Terakhir)
      ------------------------------------------------------------------- */
   function setActiveTab(group, tabName, opts) {
+    var safeGroup = sanitizeSelectorToken(group);
+    var safeTab = sanitizeSelectorToken(tabName);
+    if (!safeGroup || !safeTab) return;
+
     var options = opts || {};
-    state.activeTabs[group] = tabName;
+    state.activeTabs[safeGroup] = safeTab;
 
     var tabButtons = document.querySelectorAll(
-      '[data-tab-group="' + group + '"][data-tab]'
+      '[data-tab-group="' + safeGroup + '"][data-tab]'
     );
     var i;
     for (i = 0; i < tabButtons.length; i++) {
-      var isActive = tabButtons[i].getAttribute("data-tab") === tabName;
+      var isActive = tabButtons[i].getAttribute("data-tab") === safeTab;
       tabButtons[i].classList.toggle("is-active", isActive);
       tabButtons[i].setAttribute("aria-selected", isActive ? "true" : "false");
     }
 
-    var panels = document.querySelectorAll('[data-tab-panel^="' + group + ':"]');
-    var expected = group + ":" + tabName;
+    var panels = document.querySelectorAll(
+      '[data-tab-panel^="' + safeGroup + ':"]'
+    );
+    var expected = safeGroup + ":" + safeTab;
     for (i = 0; i < panels.length; i++) {
       panels[i].hidden = panels[i].getAttribute("data-tab-panel") !== expected;
     }
@@ -355,29 +428,54 @@
 
   function bindTabEvents() {
     document.addEventListener("click", function (event) {
+      if (!event.target || typeof event.target.closest !== "function") return;
       var btn = event.target.closest("[data-tab-group][data-tab]");
-      if (!btn) return;
+      if (!btn || btn.disabled) return;
       var group = btn.getAttribute("data-tab-group");
       var tabName = btn.getAttribute("data-tab");
       setActiveTab(group, tabName);
     });
 
     document.addEventListener("keydown", function (event) {
-      if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-      var active = document.activeElement;
-      if (!active || !active.matches("[data-tab-group][data-tab]")) return;
+      var key = event.key;
+      if (
+        key !== "ArrowRight" &&
+        key !== "ArrowLeft" &&
+        key !== "Home" &&
+        key !== "End"
+      ) {
+        return;
+      }
 
-      var group = active.getAttribute("data-tab-group");
+      var active = document.activeElement;
+      if (
+        !active ||
+        typeof active.matches !== "function" ||
+        !active.matches("[data-tab-group][data-tab]")
+      ) {
+        return;
+      }
+
+      var group = sanitizeSelectorToken(active.getAttribute("data-tab-group"));
+      if (!group) return;
+
       var list = Array.prototype.slice.call(
         document.querySelectorAll('[data-tab-group="' + group + '"][data-tab]')
       );
       var idx = list.indexOf(active);
       if (idx === -1 || list.length < 2) return;
 
-      var nextIdx =
-        event.key === "ArrowRight"
-          ? (idx + 1) % list.length
-          : (idx - 1 + list.length) % list.length;
+      var nextIdx = idx;
+      if (key === "ArrowRight") {
+        nextIdx = (idx + 1) % list.length;
+      } else if (key === "ArrowLeft") {
+        nextIdx = (idx - 1 + list.length) % list.length;
+      } else if (key === "Home") {
+        nextIdx = 0;
+      } else if (key === "End") {
+        nextIdx = list.length - 1;
+      }
+
       var nextBtn = list[nextIdx];
       event.preventDefault();
       nextBtn.focus();
@@ -414,7 +512,7 @@
       '  <rect x="18" y="18" width="504" height="166" rx="14" fill="#132238" stroke="#38bdf8" stroke-width="2"/>',
       '  <rect x="34" y="30" width="84" height="26" rx="13" fill="#0369a1"/>',
       '  <text x="76" y="48" text-anchor="middle" fill="#ffffff" font-family="system-ui,sans-serif" font-size="13" font-weight="800">SERI</text>',
-      '  <text x="504" y="48" text-anchor="end" fill="#bae6fd" font-family="system-ui,sans-serif" font-size="12" font-weight="700">Arus sama • Tegangan terbagi</text>',
+      '  <text x="504" y="48" text-anchor="end" fill="#bae6fd" font-family="system-ui,sans-serif" font-size="12" font-weight="700">Arus sama &bull; Tegangan terbagi</text>',
       '  <path d="M 76 112 L 76 76 L 464 76 L 464 156 L 76 156 L 76 128" fill="none" stroke="#475569" stroke-width="5" stroke-linejoin="round"/>',
       '  <path class="flow-dash" d="M 76 112 L 76 76 L 464 76 L 464 156 L 76 156 L 76 128" fill="none" stroke="#38bdf8" stroke-width="3" stroke-linejoin="round"/>',
       /* Baterai Seri */
@@ -422,7 +520,7 @@
       '  <line x1="56" y1="112" x2="96" y2="112" stroke="#f8fafc" stroke-width="4" stroke-linecap="round"/>',
       '  <line x1="65" y1="126" x2="87" y2="126" stroke="#94a3b8" stroke-width="5" stroke-linecap="round"/>',
       '  <text x="44" y="114" fill="#fca5a5" font-family="system-ui,sans-serif" font-size="16" font-weight="800">+</text>',
-      '  <text x="45" y="135" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="18" font-weight="800">-</text>',
+      '  <text x="44" y="135" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="17" font-weight="800">&minus;</text>',
       /* 3 Lampu Seri (redup merata) */
       '  <circle cx="190" cy="76" r="28" fill="url(#bulb-glow-soft)"/>',
       '  <circle cx="190" cy="76" r="16" fill="#fef3c7" stroke="#f59e0b" stroke-width="3"/>',
@@ -443,7 +541,7 @@
       '  <rect x="18" y="204" width="504" height="168" rx="14" fill="#132238" stroke="#34d399" stroke-width="2"/>',
       '  <rect x="34" y="216" width="102" height="26" rx="13" fill="#047857"/>',
       '  <text x="85" y="234" text-anchor="middle" fill="#ffffff" font-family="system-ui,sans-serif" font-size="13" font-weight="800">PARALEL</text>',
-      '  <text x="504" y="234" text-anchor="end" fill="#a7f3d0" font-family="system-ui,sans-serif" font-size="12" font-weight="700">Tegangan sama • Arus bercabang</text>',
+      '  <text x="504" y="234" text-anchor="end" fill="#a7f3d0" font-family="system-ui,sans-serif" font-size="12" font-weight="700">Tegangan sama &bull; Arus bercabang</text>',
       /* Jalur Utama & 3 Cabang Paralel */
       '  <path d="M 76 296 L 76 260 L 420 260 M 420 348 L 76 348 L 76 314" fill="none" stroke="#475569" stroke-width="5" stroke-linejoin="round"/>',
       '  <line x1="200" y1="260" x2="200" y2="348" stroke="#475569" stroke-width="5"/>',
@@ -462,7 +560,7 @@
       '  <line x1="56" y1="298" x2="96" y2="298" stroke="#f8fafc" stroke-width="4" stroke-linecap="round"/>',
       '  <line x1="65" y1="312" x2="87" y2="312" stroke="#94a3b8" stroke-width="5" stroke-linecap="round"/>',
       '  <text x="44" y="300" fill="#fca5a5" font-family="system-ui,sans-serif" font-size="16" font-weight="800">+</text>',
-      '  <text x="45" y="321" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="18" font-weight="800">-</text>',
+      '  <text x="44" y="321" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="17" font-weight="800">&minus;</text>',
       /* 3 Lampu Paralel (lebih terang) */
       '  <circle cx="200" cy="304" r="34" fill="url(#bulb-glow-bright)"/>',
       '  <circle cx="200" cy="304" r="16" fill="#fef08a" stroke="#eab308" stroke-width="3"/>',
@@ -497,13 +595,13 @@
       '  <line x1="27" y1="70" x2="57" y2="70" stroke="#0f172a" stroke-width="3.5" stroke-linecap="round"/>',
       '  <line x1="34" y1="84" x2="50" y2="84" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round"/>',
       '  <text x="17" y="69" fill="#b91c1c" font-family="system-ui,sans-serif" font-size="14" font-weight="800">+</text>',
-      '  <text x="19" y="92" fill="#475569" font-family="system-ui,sans-serif" font-size="16" font-weight="800">-</text>',
+      '  <text x="18" y="92" fill="#475569" font-family="system-ui,sans-serif" font-size="16" font-weight="800">&minus;</text>',
       '  <text x="15" y="114" fill="#0f172a" font-family="system-ui,sans-serif" font-size="13" font-weight="800">V</text>',
       /* Label Hambatan */
       '  <text x="98" y="21" text-anchor="middle" fill="#075985" font-family="system-ui,sans-serif" font-size="13" font-weight="800">R<tspan dy="3" font-size="10">1</tspan></text>',
       '  <text x="176" y="21" text-anchor="middle" fill="#075985" font-family="system-ui,sans-serif" font-size="13" font-weight="800">R<tspan dy="3" font-size="10">2</tspan></text>',
       '  <text x="254" y="21" text-anchor="middle" fill="#075985" font-family="system-ui,sans-serif" font-size="13" font-weight="800">R<tspan dy="3" font-size="10">3</tspan></text>',
-      /* Panah arus I */
+      /* Panah arus I (arah kiri menuju kutub negatif) */
       '  <polygon points="184,130 171,123 171,137" fill="#0f766e" transform="rotate(180 177 130)"/>',
       '  <text x="176" y="152" text-anchor="middle" fill="#0f766e" font-family="system-ui,sans-serif" font-size="13" font-weight="800">Arus I sama di setiap titik</text>',
       '</svg>'
@@ -531,7 +629,7 @@
       '  <line x1="27" y1="70" x2="57" y2="70" stroke="#0f172a" stroke-width="3.5" stroke-linecap="round"/>',
       '  <line x1="34" y1="84" x2="50" y2="84" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round"/>',
       '  <text x="17" y="69" fill="#b91c1c" font-family="system-ui,sans-serif" font-size="14" font-weight="800">+</text>',
-      '  <text x="19" y="92" fill="#475569" font-family="system-ui,sans-serif" font-size="16" font-weight="800">-</text>',
+      '  <text x="18" y="92" fill="#475569" font-family="system-ui,sans-serif" font-size="16" font-weight="800">&minus;</text>',
       '  <text x="15" y="114" fill="#0f172a" font-family="system-ui,sans-serif" font-size="13" font-weight="800">V</text>',
       /* Label Arus Cabang & Hambatan */
       '  <text x="77" y="19" text-anchor="middle" fill="#0f766e" font-family="system-ui,sans-serif" font-size="12" font-weight="800">I<tspan dy="3" font-size="9">tot</tspan></text>',
@@ -562,7 +660,7 @@
       '  <line x1="27" y1="70" x2="57" y2="70" stroke="#0f172a" stroke-width="3.5" stroke-linecap="round"/>',
       '  <line x1="34" y1="84" x2="50" y2="84" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round"/>',
       '  <text x="17" y="69" fill="#b91c1c" font-family="system-ui,sans-serif" font-size="14" font-weight="800">+</text>',
-      '  <text x="19" y="92" fill="#475569" font-family="system-ui,sans-serif" font-size="16" font-weight="800">-</text>',
+      '  <text x="18" y="92" fill="#475569" font-family="system-ui,sans-serif" font-size="16" font-weight="800">&minus;</text>',
       '  <text x="15" y="114" fill="#0f172a" font-family="system-ui,sans-serif" font-size="13" font-weight="800">V</text>',
       /* Label Hambatan */
       '  <text x="92" y="15" text-anchor="middle" fill="#075985" font-family="system-ui,sans-serif" font-size="13" font-weight="800">R<tspan dy="3" font-size="10">1</tspan></text>',
@@ -639,11 +737,11 @@
         '    <div class="tool-grid">',
         '      <div class="tool-card">',
         '        <span class="tool-symbol" aria-hidden="true">V</span>',
-        '        <div class="tool-info"><strong>Catu Daya / Baterai DC</strong><span>Tegangan sumber diatur 3–24 Volt (langkah 1 V).</span></div>',
+        '        <div class="tool-info"><strong>Catu Daya / Baterai DC</strong><span>Tegangan sumber diatur 3&ndash;24 Volt (langkah 1 V).</span></div>',
         '      </div>',
         '      <div class="tool-card">',
         '        <span class="tool-symbol" aria-hidden="true">&Omega;</span>',
-        '        <div class="tool-info"><strong>Beban R<sub>1</sub>, R<sub>2</sub>, R<sub>3</sub></strong><span>Bisa ditampilkan sebagai lampu pijar atau resistor (2–20 &Omega;).</span></div>',
+        '        <div class="tool-info"><strong>Beban R<sub>1</sub>, R<sub>2</sub>, R<sub>3</sub></strong><span>Bisa ditampilkan sebagai lampu pijar atau resistor (2&ndash;20 &Omega;).</span></div>',
         '      </div>',
         '      <div class="tool-card">',
         '        <span class="tool-symbol" aria-hidden="true">ON</span>',
@@ -712,7 +810,7 @@
       '  <section class="card creator-card" aria-labelledby="credit-section-title">',
       '    <h2 class="section-heading-sm" id="credit-section-title" style="font-size: 1.15rem; margin-bottom: 0;">Kredit Aset, Referensi &amp; Kepatuhan</h2>',
       '    <ul class="credit-list">',
-      '      <li><strong>Aset Visual:</strong> Seluruh ikon, diagram skema teori, dan ilustrasi simulasi dibangun secara kustom menggunakan vektor <strong>SVG offline</strong> bebas hak cipta (tidak memuat gambar stok berbayar maupun gambar hasil generator AI eksternal).</li>',
+      '      <li><strong>Aset Visual:</strong> Seluruh ikon, diagram skema teori, dan ilustrasi simulasi dibangun secara kustom menggunakan vektor <strong>SVG offline</strong> bebas hak cipta (tidak memuat gambar stok berbayar maupun gambar hasil generator AI eksternal di dalam paket aplikasi).</li>',
       '      <li><strong>Aset Audio:</strong> Efek suara antarmuka disintesis secara lokal menggunakan <strong>Web Audio API</strong> (0 KB file eksternal, bebas hak cipta) dan dapat dimatikan kapan saja lewat tombol <em>Suara</em>.</li>',
       '      <li><strong>Rujukan Substansi:</strong> Konsep Hukum Ohm, Hukum I Kirchhoff, daya listrik, serta analisis rangkaian seri, paralel, dan campuran selaras dengan buku teks Fisika kurikulum yang berlaku (Kemendikdasmen).</li>',
       '      <li><strong>Asumsi Model:</strong> Simulasi menggunakan model catu daya ideal (<em>r</em> = 0 &Omega;) dan kabel penghubung ideal tanpa hambatan.</li>',
@@ -725,6 +823,21 @@
       '  </section>',
       '</div>'
     ].join("\n");
+  }
+
+  /* -------------------------------------------------------------------
+     PENANGKAP ERROR GLOBAL DENGAN THROTTLE (Cegah Spam Toast)
+     ------------------------------------------------------------------- */
+  function bindGlobalErrorHandler() {
+    window.addEventListener("error", function () {
+      var now = Date.now();
+      if (now - lastErrorToastAt < 4000) return;
+      lastErrorToastAt = now;
+      showToast(
+        "Terjadi kendala ringan pada antarmuka. Coba ulangi tindakan terakhir.",
+        2800
+      );
+    });
   }
 
   /* -------------------------------------------------------------------
@@ -759,6 +872,8 @@
      INISIALISASI APLIKASI
      ------------------------------------------------------------------- */
   function init() {
+    bindGlobalErrorHandler();
+
     renderCoverVisual();
     renderPanduanPanels();
     renderKreatorScreen();
