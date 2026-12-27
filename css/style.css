@@ -1294,3 +1294,452 @@ input[type="range"]::-moz-range-thumb {
     animation-duration: 0.01ms !important;
   }
 }
+/* =====================================================================
+   TAHAP 3C: ENGINE SIMULASI INTERAKTIF (SVG, ALAT UKUR & KONTROL IFP)
+   ===================================================================== */
+
+.sim-layout {
+  grid-template-columns: minmax(0, 1.62fr) minmax(300px, 0.88fr);
+  gap: 12px;
+}
+
+.sim-board-col {
+  gap: 8px;
+  min-height: 0;
+}
+
+.sim-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tool-seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  background: var(--surface-soft);
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+}
+
+.seg-btn {
+  min-height: 40px;
+  min-width: 44px;
+  padding: 6px 11px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-weight: 700;
+  font-size: 0.83rem;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.seg-btn.is-active {
+  background: var(--primary);
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.18);
+}
+
+.circuit-canvas-wrap {
+  flex: 1 1 250px;
+  min-height: 230px;
+  padding: 6px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.circuit-canvas-wrap svg {
+  width: 100%;
+  height: auto;
+  flex: 1 1 auto;
+  min-height: 205px;
+  max-height: 350px;
+  display: block;
+}
+
+.svg-hit-target {
+  cursor: pointer;
+  outline: none;
+}
+
+.svg-hit-target:focus-visible .hit-ring {
+  stroke: var(--focus-ring);
+  stroke-width: 3.5;
+  stroke-opacity: 1;
+}
+
+.probe-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 2px;
+  border-top: 1.5px dashed var(--border);
+}
+
+.probe-strip-label {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+
+.probe-pill {
+  min-height: 34px;
+  min-width: 44px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-main);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.probe-pill.is-active {
+  background: #1d4ed8;
+  border-color: #1e40af;
+  color: #ffffff;
+}
+
+/* Baris Alat Ukur + Grafik Batang Mini */
+.meter-compare-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: stretch;
+}
+
+.meter-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.meter-card {
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.meter-card.is-probe {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+.meter-label {
+  font-size: 0.7rem;
+  line-height: 1.15;
+}
+
+.meter-value {
+  font-size: 1.02rem;
+  line-height: 1.25;
+}
+
+.meter-sub {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.compare-card {
+  background: var(--surface);
+  border: 2px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.compare-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.compare-title {
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.compare-tabs {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.mini-pill {
+  min-height: 28px;
+  min-width: 34px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.mini-pill.is-active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.compare-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bar-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.bar-track {
+  height: 10px;
+  background: var(--surface-soft);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 160ms ease;
+}
+
+.bar-fill.is-r1 { background: #0284c7; }
+.bar-fill.is-r2 { background: #0d9488; }
+.bar-fill.is-r3 { background: #d97706; }
+.bar-fill.is-broken { background: #dc2626; }
+
+.bar-val {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-main);
+}
+
+.feedback-banner {
+  padding: 7px 11px;
+  font-size: 0.84rem;
+  line-height: 1.32;
+}
+
+/* Panel Kontrol Kanan */
+.sim-control-col {
+  gap: 8px;
+  padding: 10px 12px;
+  min-height: 0;
+}
+
+#sim-controls-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.control-group {
+  gap: 3px;
+}
+
+.control-header {
+  font-size: 0.84rem;
+}
+
+.control-val-badge {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  color: var(--primary-dark);
+  background: var(--primary-soft);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+}
+
+.stepper-row {
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 6px;
+}
+
+.stepper-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  font-size: 1.3rem;
+}
+
+.sim-control-col input[type="range"] {
+  min-height: 44px;
+  background: transparent;
+  border: none;
+}
+
+.sim-control-col input[type="range"]::-webkit-slider-runnable-track {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-strong);
+}
+
+.sim-control-col input[type="range"]::-webkit-slider-thumb {
+  margin-top: -10px;
+  width: 28px;
+  height: 28px;
+}
+
+.sim-control-col input[type="range"]::-moz-range-track {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-strong);
+}
+
+.sim-control-col input[type="range"]::-moz-range-thumb {
+  width: 28px;
+  height: 28px;
+}
+
+.panel-sub-label {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin-top: 2px;
+}
+
+.break-toggle-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.break-btn {
+  min-height: 42px;
+  min-width: 44px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--success);
+  background: var(--success-soft);
+  color: #14532d;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+  line-height: 1.15;
+}
+
+.break-btn.is-broken {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: #7f1d1d;
+}
+
+.preset-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 5px;
+}
+
+.preset-btn {
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-alt);
+  color: var(--text-main);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.preset-btn.is-active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+}
+
+.preset-tag {
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  white-space: nowrap;
+}
+
+.sim-action-row {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.sim-action-row .btn {
+  min-height: 46px;
+  padding: 8px 10px;
+  font-size: 0.86rem;
+}
+
+@media (min-width: 1440px) {
+  .seg-btn,
+  .break-btn,
+  .preset-btn,
+  .probe-pill {
+    min-height: 44px;
+  }
+  .stepper-btn {
+    width: 48px;
+    height: 48px;
+    min-width: 48px;
+    min-height: 48px;
+  }
+  .stepper-row {
+    grid-template-columns: 48px minmax(0, 1fr) 48px;
+  }
+}
+
+@media (max-width: 960px) {
+  .meter-compare-grid {
+    grid-template-columns: 1fr;
+  }
+  .sim-action-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}
