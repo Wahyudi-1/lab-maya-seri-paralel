@@ -1,1 +1,781 @@
+/* =====================================================================
+   Lab Maya: Rangkaian Listrik Seri dan Paralel
+   Modul Utama SPA — Navigasi, State Terpusat, Cover, Panduan & Kreator
+   100% Offline, Aman Iframe Sandbox, Kompatibel Chrome 64+ / IFP
+   ===================================================================== */
 
+(function () {
+  "use strict";
+
+  var STEPS = [
+    { id: "cover", label: "Laman Muka" },
+    { id: "panduan", label: "Panduan & Teori" },
+    { id: "simulasi", label: "Simulasi" },
+    { id: "lkpd", label: "LKPD & Evaluasi" },
+    { id: "kreator", label: "Identitas Kreator" }
+  ];
+
+  var STORAGE_KEYS = {
+    audioMuted: "lab_maya_sp_audio_muted_v1"
+  };
+
+  var state = {
+    currentStepIndex: 0,
+    visitedSteps: { cover: true },
+    activeTabs: {
+      panduan: "teori",
+      lkpd: "lkpd"
+    },
+    audioMuted: false,
+    stepChangeListeners: [],
+    observationCount: 0
+  };
+
+  var toastTimer = null;
+  var confirmCallback = null;
+  var lastFocusedBeforeModal = null;
+
+  /* -------------------------------------------------------------------
+     UTILITAS KEAMANAN & PENYIMPANAN (Aman di Iframe Sandbox)
+     ------------------------------------------------------------------- */
+  function escapeHtml(text) {
+    return String(text === null || text === undefined ? "" : text)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function safeSave(key, value) {
+    try {
+      window.localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function safeLoad(key, fallback) {
+    try {
+      var raw = window.localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (err) {
+      return fallback;
+    }
+  }
+
+  function playSfx(name) {
+    if (state.audioMuted) return;
+    if (window.LabAudio && typeof window.LabAudio[name] === "function") {
+      try {
+        window.LabAudio[name]();
+      } catch (err) {
+        /* Abaikan bila AudioContext dibatasi perangkat */
+      }
+    }
+  }
+
+  /* -------------------------------------------------------------------
+     KONTROL NOTIFIKASI TOAST & MODAL KONFIRMASI INLINE
+     ------------------------------------------------------------------- */
+  function showToast(message, durationMs) {
+    var toast = document.getElementById("stage-toast");
+    if (!toast) return;
+    var dur = typeof durationMs === "number" ? durationMs : 2600;
+    toast.textContent = String(message || "");
+    toast.hidden = false;
+    if (toastTimer) window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(function () {
+      toast.hidden = true;
+    }, dur);
+  }
+
+  function closeConfirmModal() {
+    var modal = document.getElementById("confirm-modal");
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    confirmCallback = null;
+    if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === "function") {
+      try {
+        lastFocusedBeforeModal.focus();
+      } catch (err) {
+        /* Tidak kritis */
+      }
+    }
+    lastFocusedBeforeModal = null;
+  }
+
+  function showConfirmModal(options) {
+    var opts = options || {};
+    var modal = document.getElementById("confirm-modal");
+    var titleEl = document.getElementById("confirm-modal-title");
+    var msgEl = document.getElementById("confirm-modal-message");
+    var okBtn = document.getElementById("btn-confirm-ok");
+    var cancelBtn = document.getElementById("btn-confirm-cancel");
+    if (!modal || !titleEl || !msgEl || !okBtn || !cancelBtn) return;
+
+    lastFocusedBeforeModal = document.activeElement;
+    titleEl.textContent = opts.title || "Konfirmasi Tindakan";
+    msgEl.textContent = opts.message || "Apakah kamu yakin ingin melanjutkan?";
+    okBtn.textContent = opts.confirmText || "Ya, Lanjutkan";
+    cancelBtn.textContent = opts.cancelText || "Batal";
+    confirmCallback = typeof opts.onConfirm === "function" ? opts.onConfirm : null;
+
+    modal.hidden = false;
+    try {
+      cancelBtn.focus();
+    } catch (err) {
+      /* Tidak kritis */
+    }
+  }
+
+  function bindConfirmModalEvents() {
+    var modal = document.getElementById("confirm-modal");
+    var okBtn = document.getElementById("btn-confirm-ok");
+    var cancelBtn = document.getElementById("btn-confirm-cancel");
+    if (!modal || !okBtn || !cancelBtn) return;
+
+    cancelBtn.addEventListener("click", function () {
+      playSfx("click");
+      closeConfirmModal();
+    });
+
+    okBtn.addEventListener("click", function () {
+      var cb = confirmCallback;
+      closeConfirmModal();
+      if (cb) cb();
+    });
+
+    modal.addEventListener("click", function (event) {
+      if (event.target === modal) {
+        closeConfirmModal();
+      }
+    });
+
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && !modal.hidden) {
+        closeConfirmModal();
+      }
+    });
+  }
+
+  /* -------------------------------------------------------------------
+     TOGGLE AUDIO (TERINTEGRASI AMAN DENGAN js/audio.js PADA TAHAP 3E)
+     ------------------------------------------------------------------- */
+  function syncAudioButtonUI() {
+    var btn = document.getElementById("btn-audio-toggle");
+    var textEl = document.getElementById("audio-status-text");
+    if (!btn) return;
+    var onIcon = btn.querySelector(".icon-sound-on");
+    var offIcon = btn.querySelector(".icon-sound-off");
+
+    btn.setAttribute("aria-pressed", state.audioMuted ? "true" : "false");
+    btn.setAttribute(
+      "aria-label",
+      state.audioMuted ? "Aktifkan efek suara" : "Matikan efek suara"
+    );
+    if (onIcon) onIcon.hidden = state.audioMuted;
+    if (offIcon) offIcon.hidden = !state.audioMuted;
+    if (textEl) textEl.textContent = state.audioMuted ? "Senyap" : "Suara";
+  }
+
+  function setAudioMuted(muted, silentNotice) {
+    state.audioMuted = Boolean(muted);
+    if (window.LabAudio && typeof window.LabAudio.setMuted === "function") {
+      window.LabAudio.setMuted(state.audioMuted);
+    }
+    safeSave(STORAGE_KEYS.audioMuted, state.audioMuted);
+    syncAudioButtonUI();
+    if (!silentNotice) {
+      if (!state.audioMuted) playSfx("click");
+      showToast(state.audioMuted ? "Efek suara dimatikan" : "Efek suara diaktifkan", 1800);
+    }
+  }
+
+  function bindAudioToggle() {
+    var saved = safeLoad(STORAGE_KEYS.audioMuted, false);
+    state.audioMuted = Boolean(saved);
+    if (window.LabAudio && typeof window.LabAudio.setMuted === "function") {
+      window.LabAudio.setMuted(state.audioMuted);
+    }
+    syncAudioButtonUI();
+
+    var btn = document.getElementById("btn-audio-toggle");
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      setAudioMuted(!state.audioMuted, false);
+    });
+  }
+
+  /* -------------------------------------------------------------------
+     NAVIGASI SPA & INDIKATOR PROGRES (STATE TETAP TERSIMPAN)
+     ------------------------------------------------------------------- */
+  function updateLkpdBadge(count) {
+    state.observationCount = Number(count) || 0;
+    var badge = document.getElementById("lkpd-count-badge");
+    if (badge) {
+      badge.textContent = state.observationCount + " data tercatat";
+    }
+  }
+
+  function goToStep(stepId, options) {
+    var opts = options || {};
+    var index = -1;
+    var i;
+    for (i = 0; i < STEPS.length; i++) {
+      if (STEPS[i].id === stepId) {
+        index = i;
+        break;
+      }
+    }
+    if (index === -1) return;
+
+    state.currentStepIndex = index;
+    state.visitedSteps[stepId] = true;
+
+    var screens = document.querySelectorAll("[data-screen]");
+    for (i = 0; i < screens.length; i++) {
+      screens[i].hidden = screens[i].getAttribute("data-screen") !== stepId;
+    }
+
+    var progressLabel = document.getElementById("progress-label");
+    var progressTrack = document.getElementById("progress-track");
+    var progressFill = document.getElementById("progress-fill");
+    var current = STEPS[index];
+    var pct = Math.round(((index + 1) / STEPS.length) * 100);
+
+    if (progressLabel) {
+      progressLabel.textContent =
+        "Langkah " + (index + 1) + " dari " + STEPS.length + ": " + current.label;
+    }
+    if (progressTrack) {
+      progressTrack.setAttribute("aria-valuenow", String(index + 1));
+    }
+    if (progressFill) {
+      progressFill.style.width = pct + "%";
+    }
+
+    var pills = document.querySelectorAll(".step-pill");
+    for (i = 0; i < pills.length; i++) {
+      var target = pills[i].getAttribute("data-nav-target");
+      var isActive = target === stepId;
+      pills[i].classList.toggle("is-active", isActive);
+      pills[i].classList.toggle("is-visited", Boolean(state.visitedSteps[target]) && !isActive);
+      if (isActive) {
+        pills[i].setAttribute("aria-current", "step");
+      } else {
+        pills[i].removeAttribute("aria-current");
+      }
+    }
+
+    var prevBtn = document.getElementById("btn-prev-step");
+    var nextBtn = document.getElementById("btn-next-step");
+    if (prevBtn) prevBtn.disabled = index === 0;
+    if (nextBtn) {
+      nextBtn.disabled = index === STEPS.length - 1;
+      nextBtn.textContent = index === STEPS.length - 1 ? "Halaman Akhir" : "Berikutnya →";
+    }
+
+    var stageBody = document.getElementById("stage-body");
+    if (stageBody) {
+      stageBody.scrollTop = 0;
+    }
+
+    if (!opts.silent) {
+      playSfx("click");
+    }
+
+    for (i = 0; i < state.stepChangeListeners.length; i++) {
+      try {
+        state.stepChangeListeners[i](stepId, index);
+      } catch (err) {
+        /* Pastikan error modul lain tidak memutus navigasi */
+      }
+    }
+  }
+
+  function bindNavigationEvents() {
+    document.addEventListener("click", function (event) {
+      var targetBtn = event.target.closest("[data-nav-target]");
+      if (!targetBtn) return;
+      var targetStep = targetBtn.getAttribute("data-nav-target");
+      if (targetStep) {
+        goToStep(targetStep);
+      }
+    });
+
+    var prevBtn = document.getElementById("btn-prev-step");
+    var nextBtn = document.getElementById("btn-next-step");
+
+    if (prevBtn) {
+      prevBtn.addEventListener("click", function () {
+        if (state.currentStepIndex > 0) {
+          goToStep(STEPS[state.currentStepIndex - 1].id);
+        }
+      });
+    }
+
+    if (nextBtn) {
+      nextBtn.addEventListener("click", function () {
+        if (state.currentStepIndex < STEPS.length - 1) {
+          goToStep(STEPS[state.currentStepIndex + 1].id);
+        }
+      });
+    }
+  }
+
+  /* -------------------------------------------------------------------
+     TAB MANAGEMENT (Aksesibel Keyboard & Sentuh, Menyimpan Tab Terakhir)
+     ------------------------------------------------------------------- */
+  function setActiveTab(group, tabName, opts) {
+    var options = opts || {};
+    state.activeTabs[group] = tabName;
+
+    var tabButtons = document.querySelectorAll(
+      '[data-tab-group="' + group + '"][data-tab]'
+    );
+    var i;
+    for (i = 0; i < tabButtons.length; i++) {
+      var isActive = tabButtons[i].getAttribute("data-tab") === tabName;
+      tabButtons[i].classList.toggle("is-active", isActive);
+      tabButtons[i].setAttribute("aria-selected", isActive ? "true" : "false");
+    }
+
+    var panels = document.querySelectorAll('[data-tab-panel^="' + group + ':"]');
+    var expected = group + ":" + tabName;
+    for (i = 0; i < panels.length; i++) {
+      panels[i].hidden = panels[i].getAttribute("data-tab-panel") !== expected;
+    }
+
+    if (!options.silent) {
+      playSfx("click");
+    }
+  }
+
+  function bindTabEvents() {
+    document.addEventListener("click", function (event) {
+      var btn = event.target.closest("[data-tab-group][data-tab]");
+      if (!btn) return;
+      var group = btn.getAttribute("data-tab-group");
+      var tabName = btn.getAttribute("data-tab");
+      setActiveTab(group, tabName);
+    });
+
+    document.addEventListener("keydown", function (event) {
+      if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+      var active = document.activeElement;
+      if (!active || !active.matches("[data-tab-group][data-tab]")) return;
+
+      var group = active.getAttribute("data-tab-group");
+      var list = Array.prototype.slice.call(
+        document.querySelectorAll('[data-tab-group="' + group + '"][data-tab]')
+      );
+      var idx = list.indexOf(active);
+      if (idx === -1 || list.length < 2) return;
+
+      var nextIdx =
+        event.key === "ArrowRight"
+          ? (idx + 1) % list.length
+          : (idx - 1 + list.length) % list.length;
+      var nextBtn = list[nextIdx];
+      event.preventDefault();
+      nextBtn.focus();
+      setActiveTab(group, nextBtn.getAttribute("data-tab"));
+    });
+  }
+
+  /* -------------------------------------------------------------------
+     RENDER LAYAR 1: LAMAN MUKA / COVER (BERSIH DARI NAMA/LOGO KREATOR)
+     ------------------------------------------------------------------- */
+  function renderCoverVisual() {
+    var slot = document.getElementById("cover-visual-slot");
+    if (!slot) return;
+
+    slot.innerHTML = [
+      '<svg class="cover-svg" viewBox="0 0 540 390" role="img" aria-label="Perbandingan visual rangkaian seri dan paralel dengan nyala lampu">',
+      '  <defs>',
+      '    <pattern id="cover-grid" width="24" height="24" patternUnits="userSpaceOnUse">',
+      '      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(148,163,184,0.14)" stroke-width="1"/>',
+      '    </pattern>',
+      '    <radialGradient id="bulb-glow-soft" cx="50%" cy="50%" r="50%">',
+      '      <stop offset="0%" stop-color="#fde68a" stop-opacity="0.72"/>',
+      '      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>',
+      '    </radialGradient>',
+      '    <radialGradient id="bulb-glow-bright" cx="50%" cy="50%" r="50%">',
+      '      <stop offset="0%" stop-color="#fef08a" stop-opacity="0.98"/>',
+      '      <stop offset="55%" stop-color="#fbbf24" stop-opacity="0.45"/>',
+      '      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>',
+      '    </radialGradient>',
+      '  </defs>',
+      '  <rect x="0" y="0" width="540" height="390" rx="14" fill="url(#cover-grid)"/>',
+
+      /* KARTU ATAS: RANGKAIAN SERI */
+      '  <rect x="18" y="18" width="504" height="166" rx="14" fill="#132238" stroke="#38bdf8" stroke-width="2"/>',
+      '  <rect x="34" y="30" width="84" height="26" rx="13" fill="#0369a1"/>',
+      '  <text x="76" y="48" text-anchor="middle" fill="#ffffff" font-family="system-ui,sans-serif" font-size="13" font-weight="800">SERI</text>',
+      '  <text x="504" y="48" text-anchor="end" fill="#bae6fd" font-family="system-ui,sans-serif" font-size="12" font-weight="700">Arus sama • Tegangan terbagi</text>',
+      '  <path d="M 76 112 L 76 76 L 464 76 L 464 156 L 76 156 L 76 128" fill="none" stroke="#475569" stroke-width="5" stroke-linejoin="round"/>',
+      '  <path class="flow-dash" d="M 76 112 L 76 76 L 464 76 L 464 156 L 76 156 L 76 128" fill="none" stroke="#38bdf8" stroke-width="3" stroke-linejoin="round"/>',
+      /* Baterai Seri */
+      '  <rect x="64" y="108" width="24" height="22" fill="#132238"/>',
+      '  <line x1="56" y1="112" x2="96" y2="112" stroke="#f8fafc" stroke-width="4" stroke-linecap="round"/>',
+      '  <line x1="65" y1="126" x2="87" y2="126" stroke="#94a3b8" stroke-width="5" stroke-linecap="round"/>',
+      '  <text x="44" y="114" fill="#fca5a5" font-family="system-ui,sans-serif" font-size="16" font-weight="800">+</text>',
+      '  <text x="45" y="135" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="18" font-weight="800">-</text>',
+      /* 3 Lampu Seri (redup merata) */
+      '  <circle cx="190" cy="76" r="28" fill="url(#bulb-glow-soft)"/>',
+      '  <circle cx="190" cy="76" r="16" fill="#fef3c7" stroke="#f59e0b" stroke-width="3"/>',
+      '  <path d="M 183 76 L 187 70 L 193 82 L 197 76" fill="none" stroke="#b45309" stroke-width="2.2" stroke-linecap="round"/>',
+      '  <text x="190" y="112" text-anchor="middle" fill="#e2e8f0" font-family="system-ui,sans-serif" font-size="12" font-weight="700">L<tspan dy="3" font-size="9">1</tspan></text>',
+
+      '  <circle cx="290" cy="76" r="28" fill="url(#bulb-glow-soft)"/>',
+      '  <circle cx="290" cy="76" r="16" fill="#fef3c7" stroke="#f59e0b" stroke-width="3"/>',
+      '  <path d="M 283 76 L 287 70 L 293 82 L 297 76" fill="none" stroke="#b45309" stroke-width="2.2" stroke-linecap="round"/>',
+      '  <text x="290" y="112" text-anchor="middle" fill="#e2e8f0" font-family="system-ui,sans-serif" font-size="12" font-weight="700">L<tspan dy="3" font-size="9">2</tspan></text>',
+
+      '  <circle cx="390" cy="76" r="28" fill="url(#bulb-glow-soft)"/>',
+      '  <circle cx="390" cy="76" r="16" fill="#fef3c7" stroke="#f59e0b" stroke-width="3"/>',
+      '  <path d="M 383 76 L 387 70 L 393 82 L 397 76" fill="none" stroke="#b45309" stroke-width="2.2" stroke-linecap="round"/>',
+      '  <text x="390" y="112" text-anchor="middle" fill="#e2e8f0" font-family="system-ui,sans-serif" font-size="12" font-weight="700">L<tspan dy="3" font-size="9">3</tspan></text>',
+
+      /* KARTU BAWAH: RANGKAIAN PARALEL */
+      '  <rect x="18" y="204" width="504" height="168" rx="14" fill="#132238" stroke="#34d399" stroke-width="2"/>',
+      '  <rect x="34" y="216" width="102" height="26" rx="13" fill="#047857"/>',
+      '  <text x="85" y="234" text-anchor="middle" fill="#ffffff" font-family="system-ui,sans-serif" font-size="13" font-weight="800">PARALEL</text>',
+      '  <text x="504" y="234" text-anchor="end" fill="#a7f3d0" font-family="system-ui,sans-serif" font-size="12" font-weight="700">Tegangan sama • Arus bercabang</text>',
+      /* Jalur Utama & 3 Cabang Paralel */
+      '  <path d="M 76 296 L 76 260 L 420 260 M 420 348 L 76 348 L 76 314" fill="none" stroke="#475569" stroke-width="5" stroke-linejoin="round"/>',
+      '  <line x1="200" y1="260" x2="200" y2="348" stroke="#475569" stroke-width="5"/>',
+      '  <line x1="310" y1="260" x2="310" y2="348" stroke="#475569" stroke-width="5"/>',
+      '  <line x1="420" y1="260" x2="420" y2="348" stroke="#475569" stroke-width="5"/>',
+      '  <path class="flow-dash-fast" d="M 76 296 L 76 260 L 420 260 L 420 348 L 76 348 L 76 314" fill="none" stroke="#34d399" stroke-width="3" stroke-linejoin="round"/>',
+      '  <line class="flow-dash" x1="200" y1="260" x2="200" y2="348" stroke="#34d399" stroke-width="3"/>',
+      '  <line class="flow-dash" x1="310" y1="260" x2="310" y2="348" stroke="#34d399" stroke-width="3"/>',
+      /* Simpul Node */
+      '  <circle cx="200" cy="260" r="5" fill="#6ee7b7"/>',
+      '  <circle cx="310" cy="260" r="5" fill="#6ee7b7"/>',
+      '  <circle cx="200" cy="348" r="5" fill="#6ee7b7"/>',
+      '  <circle cx="310" cy="348" r="5" fill="#6ee7b7"/>',
+      /* Baterai Paralel */
+      '  <rect x="64" y="294" width="24" height="22" fill="#132238"/>',
+      '  <line x1="56" y1="298" x2="96" y2="298" stroke="#f8fafc" stroke-width="4" stroke-linecap="round"/>',
+      '  <line x1="65" y1="312" x2="87" y2="312" stroke="#94a3b8" stroke-width="5" stroke-linecap="round"/>',
+      '  <text x="44" y="300" fill="#fca5a5" font-family="system-ui,sans-serif" font-size="16" font-weight="800">+</text>',
+      '  <text x="45" y="321" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="18" font-weight="800">-</text>',
+      /* 3 Lampu Paralel (lebih terang) */
+      '  <circle cx="200" cy="304" r="34" fill="url(#bulb-glow-bright)"/>',
+      '  <circle cx="200" cy="304" r="16" fill="#fef08a" stroke="#eab308" stroke-width="3"/>',
+      '  <path d="M 193 304 L 197 298 L 203 310 L 207 304" fill="none" stroke="#a16207" stroke-width="2.2" stroke-linecap="round"/>',
+      '  <text x="230" y="309" fill="#ecfdf5" font-family="system-ui,sans-serif" font-size="12" font-weight="700">L<tspan dy="3" font-size="9">1</tspan></text>',
+
+      '  <circle cx="310" cy="304" r="34" fill="url(#bulb-glow-bright)"/>',
+      '  <circle cx="310" cy="304" r="16" fill="#fef08a" stroke="#eab308" stroke-width="3"/>',
+      '  <path d="M 303 304 L 307 298 L 313 310 L 317 304" fill="none" stroke="#a16207" stroke-width="2.2" stroke-linecap="round"/>',
+      '  <text x="340" y="309" fill="#ecfdf5" font-family="system-ui,sans-serif" font-size="12" font-weight="700">L<tspan dy="3" font-size="9">2</tspan></text>',
+
+      '  <circle cx="420" cy="304" r="34" fill="url(#bulb-glow-bright)"/>',
+      '  <circle cx="420" cy="304" r="16" fill="#fef08a" stroke="#eab308" stroke-width="3"/>',
+      '  <path d="M 413 304 L 417 298 L 423 310 L 427 304" fill="none" stroke="#a16207" stroke-width="2.2" stroke-linecap="round"/>',
+      '  <text x="450" y="309" fill="#ecfdf5" font-family="system-ui,sans-serif" font-size="12" font-weight="700">L<tspan dy="3" font-size="9">3</tspan></text>',
+      '</svg>'
+    ].join("\n");
+  }
+
+  /* -------------------------------------------------------------------
+     RENDER LAYAR 2: TEORI INTI (3 DIAGRAM SVG & RUMUS)
+     ------------------------------------------------------------------- */
+  function diagramSeriSvg() {
+    return [
+      '<svg viewBox="0 0 340 165" role="img" aria-label="Diagram skema rangkaian seri tiga hambatan">',
+      '  <path d="M 42 70 L 42 38 L 72 38 M 124 38 L 150 38 M 202 38 L 228 38 M 280 38 L 308 38 L 308 130 L 42 130 L 42 84" fill="none" stroke="#0f172a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>',
+      /* Resistor R1, R2, R3 zigzag */
+      '  <polyline points="72,38 78,38 83,28 91,48 99,28 107,48 115,28 120,38 124,38" fill="none" stroke="#0369a1" stroke-width="3" stroke-linejoin="round"/>',
+      '  <polyline points="150,38 156,38 161,28 169,48 177,28 185,48 193,28 198,38 202,38" fill="none" stroke="#0369a1" stroke-width="3" stroke-linejoin="round"/>',
+      '  <polyline points="228,38 234,38 239,28 247,48 255,28 263,48 271,28 276,38 280,38" fill="none" stroke="#0369a1" stroke-width="3" stroke-linejoin="round"/>',
+      /* Baterai */
+      '  <line x1="27" y1="70" x2="57" y2="70" stroke="#0f172a" stroke-width="3.5" stroke-linecap="round"/>',
+      '  <line x1="34" y1="84" x2="50" y2="84" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round"/>',
+      '  <text x="17" y="69" fill="#b91c1c" font-family="system-ui,sans-serif" font-size="14" font-weight="800">+</text>',
+      '  <text x="19" y="92" fill="#475569" font-family="system-ui,sans-serif" font-size="16" font-weight="800">-</text>',
+      '  <text x="15" y="114" fill="#0f172a" font-family="system-ui,sans-serif" font-size="13" font-weight="800">V</text>',
+      /* Label Hambatan */
+      '  <text x="98" y="21" text-anchor="middle" fill="#075985" font-family="system-ui,sans-serif" font-size="13" font-weight="800">R<tspan dy="3" font-size="10">1</tspan></text>',
+      '  <text x="176" y="21" text-anchor="middle" fill="#075985" font-family="system-ui,sans-serif" font-size="13" font-weight="800">R<tspan dy="3" font-size="10">2</tspan></text>',
+      '  <text x="254" y="21" text-anchor="middle" fill="#075985" font-family="system-ui,sans-serif" font-size="13" font-weight="800">R<tspan dy="3" font-size="10">3</tspan></text>',
+      /* Panah arus I */
+      '  <polygon points="184,130 171,123 171,137" fill="#0f766e" transform="rotate(180 177 130)"/>',
+      '  <text x="176" y="152" text-anchor="middle" fill="#0f766e" font-family="system-ui,sans-serif" font-size="13" font-weight="800">Arus I sama di setiap titik</text>',
+      '</svg>'
+    ].join("\n");
+  }
+
+  function diagramParalelSvg() {
+    return [
+      '<svg viewBox="0 0 340 165" role="img" aria-label="Diagram skema rangkaian paralel tiga hambatan">',
+      '  <path d="M 42 70 L 42 28 L 274 28 M 274 134 L 42 134 L 42 84" fill="none" stroke="#0f172a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>',
+      /* Cabang Vertikal */
+      '  <path d="M 114 28 L 114 54 M 114 108 L 114 134" fill="none" stroke="#0f172a" stroke-width="3"/>',
+      '  <path d="M 194 28 L 194 54 M 194 108 L 194 134" fill="none" stroke="#0f172a" stroke-width="3"/>',
+      '  <path d="M 274 28 L 274 54 M 274 108 L 274 134" fill="none" stroke="#0f172a" stroke-width="3"/>',
+      /* Resistor vertikal zigzag */
+      '  <polyline points="114,54 114,60 104,65 124,73 104,81 124,89 104,97 114,102 114,108" fill="none" stroke="#0369a1" stroke-width="3" stroke-linejoin="round"/>',
+      '  <polyline points="194,54 194,60 184,65 204,73 184,81 204,89 184,97 194,102 194,108" fill="none" stroke="#0369a1" stroke-width="3" stroke-linejoin="round"/>',
+      '  <polyline points="274,54 274,60 264,65 284,73 264,81 284,89 264,97 274,102 274,108" fill="none" stroke="#0369a1" stroke-width="3" stroke-linejoin="round"/>',
+      /* Simpul Node */
+      '  <circle cx="114" cy="28" r="4.5" fill="#0f766e"/>',
+      '  <circle cx="194" cy="28" r="4.5" fill="#0f766e"/>',
+      '  <circle cx="114" cy="134" r="4.5" fill="#0f766e"/>',
+      '  <circle cx="194" cy="134" r="4.5" fill="#0f766e"/>',
+      /* Baterai */
+      '  <line x1="27" y1="70" x2="57" y2="70" stroke="#0f172a" stroke-width="3.5" stroke-linecap="round"/>',
+      '  <line x1="34" y1="84" x2="50" y2="84" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round"/>',
+      '  <text x="17" y="69" fill="#b91c1c" font-family="system-ui,sans-serif" font-size="14" font-weight="800">+</text>',
+      '  <text x="19" y="92" fill="#475569" font-family="system-ui,sans-serif" font-size="16" font-weight="800">-</text>',
+      '  <text x="15" y="114" fill="#0f172a" font-family="system-ui,sans-serif" font-size="13" font-weight="800">V</text>',
+      /* Label Arus Cabang & Hambatan */
+      '  <text x="77" y="19" text-anchor="middle" fill="#0f766e" font-family="system-ui,sans-serif" font-size="12" font-weight="800">I<tspan dy="3" font-size="9">tot</tspan></text>',
+      '  <text x="131" y="85" fill="#075985" font-family="system-ui,sans-serif" font-size="13" font-weight="800">R<tspan dy="3" font-size="10">1</tspan></text>',
+      '  <text x="211" y="85" fill="#075985" font-family="system-ui,sans-serif" font-size="13" font-weight="800">R<tspan dy="3" font-size="10">2</tspan></text>',
+      '  <text x="291" y="85" fill="#075985" font-family="system-ui,sans-serif" font-size="13" font-weight="800">R<tspan dy="3" font-size="10">3</tspan></text>',
+      '  <text x="194" y="155" text-anchor="middle" fill="#0f766e" font-family="system-ui,sans-serif" font-size="13" font-weight="800">Tegangan V sama di tiap cabang</text>',
+      '</svg>'
+    ].join("\n");
+  }
+
+  function diagramCampuranSvg() {
+    return [
+      '<svg viewBox="0 0 340 165" role="img" aria-label="Diagram skema rangkaian campuran R1 seri terhadap paralel R2 dan R3">',
+      '  <rect x="148" y="42" width="168" height="82" rx="10" fill="#e0f2fe" fill-opacity="0.45" stroke="#0369a1" stroke-width="1.5" stroke-dasharray="5 4"/>',
+      '  <path d="M 42 70 L 42 30 L 66 30 M 118 30 L 274 30 M 274 134 L 42 134 L 42 84" fill="none" stroke="#0f172a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>',
+      '  <path d="M 174 30 L 174 56 M 174 110 L 174 134" fill="none" stroke="#0f172a" stroke-width="3"/>',
+      '  <path d="M 274 30 L 274 56 M 274 110 L 274 134" fill="none" stroke="#0f172a" stroke-width="3"/>',
+      /* R1 Seri horizontal */
+      '  <polyline points="66,30 72,30 77,20 85,40 93,20 101,40 109,20 114,30 118,30" fill="none" stroke="#0369a1" stroke-width="3" stroke-linejoin="round"/>',
+      /* R2 & R3 Paralel vertikal */
+      '  <polyline points="174,56 174,62 164,67 184,75 164,83 184,91 164,99 174,104 174,110" fill="none" stroke="#0f766e" stroke-width="3" stroke-linejoin="round"/>',
+      '  <polyline points="274,56 274,62 264,67 284,75 264,83 284,91 264,99 274,104 274,110" fill="none" stroke="#0f766e" stroke-width="3" stroke-linejoin="round"/>',
+      /* Simpul Node */
+      '  <circle cx="174" cy="30" r="4.5" fill="#0f766e"/>',
+      '  <circle cx="174" cy="134" r="4.5" fill="#0f766e"/>',
+      /* Baterai */
+      '  <line x1="27" y1="70" x2="57" y2="70" stroke="#0f172a" stroke-width="3.5" stroke-linecap="round"/>',
+      '  <line x1="34" y1="84" x2="50" y2="84" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round"/>',
+      '  <text x="17" y="69" fill="#b91c1c" font-family="system-ui,sans-serif" font-size="14" font-weight="800">+</text>',
+      '  <text x="19" y="92" fill="#475569" font-family="system-ui,sans-serif" font-size="16" font-weight="800">-</text>',
+      '  <text x="15" y="114" fill="#0f172a" font-family="system-ui,sans-serif" font-size="13" font-weight="800">V</text>',
+      /* Label Hambatan */
+      '  <text x="92" y="15" text-anchor="middle" fill="#075985" font-family="system-ui,sans-serif" font-size="13" font-weight="800">R<tspan dy="3" font-size="10">1</tspan></text>',
+      '  <text x="192" y="87" fill="#0f766e" font-family="system-ui,sans-serif" font-size="13" font-weight="800">R<tspan dy="3" font-size="10">2</tspan></text>',
+      '  <text x="292" y="87" fill="#0f766e" font-family="system-ui,sans-serif" font-size="13" font-weight="800">R<tspan dy="3" font-size="10">3</tspan></text>',
+      '  <text x="228" y="155" text-anchor="middle" fill="#075985" font-family="system-ui,sans-serif" font-size="12" font-weight="800">Blok paralel (R<tspan dy="3" font-size="9">p</tspan><tspan dy="-3">) seri dengan R</tspan><tspan dy="3" font-size="9">1</tspan></text>',
+      '</svg>'
+    ].join("\n");
+  }
+
+  function renderPanduanPanels() {
+    var teoriPanel = document.getElementById("panel-teori");
+    if (teoriPanel) {
+      teoriPanel.innerHTML = [
+        '<div class="theory-intro-bar">',
+        '  <div class="concept-pill-card">',
+        '    <h3>Hukum Ohm</h3>',
+        '    <p>Kuat arus (<strong>I</strong>) sebanding dengan tegangan (<strong>V</strong>) dan berbanding terbalik dengan hambatan (<strong>R</strong>): <strong>I = V / R</strong> atau <strong>V = I &times; R</strong>.</p>',
+        '  </div>',
+        '  <div class="concept-pill-card">',
+        '    <h3>Hukum I Kirchhoff</h3>',
+        '    <p>Pada setiap titik percabangan (simpul), jumlah kuat arus yang masuk sama dengan jumlah kuat arus yang keluar: <strong>&Sigma;I<sub>masuk</sub> = &Sigma;I<sub>keluar</sub></strong>.</p>',
+        '  </div>',
+        '  <div class="concept-pill-card">',
+        '    <h3>Daya &amp; Kecerahan Lampu</h3>',
+        '    <p>Kecerahan lampu ditentukan oleh daya listrik <strong>P = V &times; I = I&sup2;R = V&sup2;/R</strong>. Semakin besar daya yang diserap lampu, semakin terang nyalanya.</p>',
+        '  </div>',
+        '</div>',
+
+        '<div class="theory-grid">',
+        '  <article class="card theory-card">',
+        '    <h3>Rangkaian Seri <span class="theory-tag">1 Jalur</span></h3>',
+        '    <div class="theory-diagram-box">' + diagramSeriSvg() + '</div>',
+        '    <div class="formula-box">R<sub>s</sub> = R<sub>1</sub> + R<sub>2</sub> + R<sub>3</sub><br>I<sub>tot</sub> = I<sub>1</sub> = I<sub>2</sub> = I<sub>3</sub><br>V<sub>tot</sub> = V<sub>1</sub> + V<sub>2</sub> + V<sub>3</sub></div>',
+        '    <ul class="theory-points">',
+        '      <li>Lampu berhambatan <strong>terbesar</strong> menyerap daya terbesar (paling terang).</li>',
+        '      <li>Jika satu lampu putus, arus berhenti (0 A) dan seluruh lampu padam.</li>',
+        '    </ul>',
+        '  </article>',
+
+        '  <article class="card theory-card">',
+        '    <h3>Rangkaian Paralel <span class="theory-tag">Bercabang</span></h3>',
+        '    <div class="theory-diagram-box">' + diagramParalelSvg() + '</div>',
+        '    <div class="formula-box">1/R<sub>p</sub> = 1/R<sub>1</sub> + 1/R<sub>2</sub> + 1/R<sub>3</sub><br>V<sub>tot</sub> = V<sub>1</sub> = V<sub>2</sub> = V<sub>3</sub><br>I<sub>tot</sub> = I<sub>1</sub> + I<sub>2</sub> + I<sub>3</sub></div>',
+        '    <ul class="theory-points">',
+        '      <li>Lampu berhambatan <strong>terkecil</strong> mengalirkan arus dan daya terbesar (paling terang).</li>',
+        '      <li>Jika satu lampu putus, cabang lain tetap menyala normal.</li>',
+        '    </ul>',
+        '  </article>',
+
+        '  <article class="card theory-card">',
+        '    <h3>Campuran <span class="theory-tag">R<sub>1</sub> + (R<sub>2</sub> &parallel; R<sub>3</sub>)</span></h3>',
+        '    <div class="theory-diagram-box">' + diagramCampuranSvg() + '</div>',
+        '    <div class="formula-box">R<sub>p</sub> = (R<sub>2</sub>&middot;R<sub>3</sub>)/(R<sub>2</sub>+R<sub>3</sub>)<br>R<sub>tot</sub> = R<sub>1</sub> + R<sub>p</sub> | I<sub>1</sub> = I<sub>2</sub> + I<sub>3</sub><br>V<sub>23</sub> = V<sub>tot</sub> &minus; V<sub>1</sub></div>',
+        '    <ul class="theory-points">',
+        '      <li>Jika R<sub>1</sub> putus, seluruh lampu padam karena memutus jalur utama.</li>',
+        '      <li>Jika R<sub>2</sub> putus, R<sub>1</sub> dan R<sub>3</sub> menjadi seri murni: R<sub>1</sub> meredup, R<sub>3</sub> makin terang.</li>',
+        '    </ul>',
+        '  </article>',
+        '</div>',
+
+        '<div class="theory-note-bar" role="note">',
+        '  Asumsi model praktikum: Sumber tegangan diperlakukan sebagai baterai ideal dengan hambatan dalam <strong>r = 0 &Omega;</strong> dan kabel penghubung tanpa hambatan agar fokus konsep tetap tajam.',
+        '</div>'
+      ].join("\n");
+    }
+
+    var prosedurPanel = document.getElementById("panel-prosedur");
+    if (prosedurPanel) {
+      prosedurPanel.innerHTML = [
+        '<div class="proc-layout">',
+        '  <section class="card" aria-labelledby="proc-tools-heading">',
+        '    <h3 class="section-heading-sm" id="proc-tools-heading">Pengenalan Alat &amp; Variabel</h3>',
+        '    <div class="tool-grid">',
+        '      <div class="tool-card">',
+        '        <span class="tool-symbol" aria-hidden="true">V</span>',
+        '        <div class="tool-info"><strong>Catu Daya / Baterai DC</strong><span>Tegangan sumber diatur 3–24 Volt (langkah 1 V).</span></div>',
+        '      </div>',
+        '      <div class="tool-card">',
+        '        <span class="tool-symbol" aria-hidden="true">&Omega;</span>',
+        '        <div class="tool-info"><strong>Beban R<sub>1</sub>, R<sub>2</sub>, R<sub>3</sub></strong><span>Bisa ditampilkan sebagai lampu pijar atau resistor (2–20 &Omega;).</span></div>',
+        '      </div>',
+        '      <div class="tool-card">',
+        '        <span class="tool-symbol" aria-hidden="true">ON</span>',
+        '        <div class="tool-info"><strong>Sakelar Utama &amp; Cabang</strong><span>Ketuk langsung untuk menyambung atau memutus beban.</span></div>',
+        '      </div>',
+        '      <div class="tool-card">',
+        '        <span class="tool-symbol" aria-hidden="true">A</span>',
+        '        <div class="tool-info"><strong>Amperemeter Virtual</strong><span>Mengukur kuat arus listrik total dan tiap cabang (Ampere).</span></div>',
+        '      </div>',
+        '      <div class="tool-card">',
+        '        <span class="tool-symbol" aria-hidden="true">&Delta;V</span>',
+        '        <div class="tool-info"><strong>Voltmeter Virtual</strong><span>Mengukur beda potensial di tiap beban maupun sumber (Volt).</span></div>',
+        '      </div>',
+        '      <div class="tool-card">',
+        '        <span class="tool-symbol" aria-hidden="true">e&minus;</span>',
+        '        <div class="tool-info"><strong>Arah Arus Listrik</strong><span>Ubah antara arus konvensional (+ ke &minus;) dan aliran elektron (&minus; ke +).</span></div>',
+        '      </div>',
+        '    </div>',
+        '    <div class="formula-box" style="margin-top: 10px;">',
+        '      Tip layar sentuh: Gunakan tombol <strong>&minus; / +</strong> di samping slider untuk mengatur angka tepat, lalu tekan <strong>Catat ke LKPD</strong> setiap selesai menguji skenario.',
+        '    </div>',
+        '  </section>',
+
+        '  <section class="card" aria-labelledby="proc-steps-heading">',
+        '    <h3 class="section-heading-sm" id="proc-steps-heading">Langkah Percobaan Berurutan</h3>',
+        '    <ol class="proc-steps">',
+        '      <li class="proc-step-item"><span class="proc-step-num">1</span><span>Pilih topologi <strong>Seri</strong> dan aktifkan <strong>Skenario 1</strong> (hambatan identik 6 &Omega;, 6 &Omega;, 6 &Omega;) dengan tegangan 12 V. Amati arus, tegangan tiap lampu, dan nyalanya, lalu tekan <strong>Catat ke LKPD</strong>.</span></li>',
+        '      <li class="proc-step-item"><span class="proc-step-num">2</span><span>Tanpa mengubah nilai tegangan dan resistor, beralihlah ke topologi <strong>Paralel</strong>. Bandingkan <em>R<sub>total</sub></em>, <em>I<sub>total</sub></em>, serta tingkat kecerahan lampu, lalu catat datanya ke LKPD.</span></li>',
+        '      <li class="proc-step-item"><span class="proc-step-num">3</span><span>Jalankan <strong>Skenario 2</strong> (hambatan berbeda 3 &Omega;, 6 &Omega;, 12 &Omega;) pada rangkaian <strong>Seri</strong> dan <strong>Paralel</strong>. Buktikan lampu mana yang paling terang di kedua topologi tersebut.</span></li>',
+        '      <li class="proc-step-item"><span class="proc-step-num">4</span><span>Buka topologi <strong>Campuran</strong>, kemudian amati pembagian arus pada simpul cabang dan tegangan tiap lampu untuk membuktikan Hukum Ohm dan Hukum I Kirchhoff.</span></li>',
+        '      <li class="proc-step-item"><span class="proc-step-num">5</span><span>Uji <strong>Skenario 3</strong> (putus lampu <em>R<sub>2</sub></em>) pada ketiga topologi. Catat perbedaannya: lampu mana yang padam, tetap stabil, meredup, atau justru menyala lebih terang.</span></li>',
+        '      <li class="proc-step-item"><span class="proc-step-num">6</span><span>Masuk ke layar <strong>LKPD &amp; Evaluasi</strong> untuk mengisi refleksi pengamatan, menyalin atau mengunduh hasil lokal, lalu kerjakan 5 soal penerapan studi kasus.</span></li>',
+        '    </ol>',
+        '  </section>',
+        '</div>'
+      ].join("\n");
+    }
+  }
+
+  /* -------------------------------------------------------------------
+     RENDER LAYAR 5: IDENTITAS KREATOR & KREDIT (Halaman Paling Belakang)
+     ------------------------------------------------------------------- */
+  function renderKreatorScreen() {
+    var slot = document.getElementById("kreator-content-slot");
+    if (!slot) return;
+
+    slot.innerHTML = [
+      '<div class="creator-layout">',
+      '  <section class="card creator-card" aria-labelledby="creator-section-title">',
+      '    <div class="creator-profile-head">',
+      '      <div class="creator-avatar" aria-hidden="true">W</div>',
+      '      <div>',
+      '        <h2 class="creator-name" id="creator-section-title">Wahyudi</h2>',
+      '        <p class="creator-role">Kreator Laboratorium Maya (Individu)</p>',
+      '      </div>',
+      '    </div>',
+      '    <ul class="creator-meta-list">',
+      '      <li><span class="meta-label">Instansi Asal</span><span class="meta-val">UPT SMAN 1 Balongpanggang, Gresik, Jawa Timur</span></li>',
+      '      <li><span class="meta-label">Judul Bahan Ajar</span><span class="meta-val">Rangkaian Listrik Seri dan Paralel</span></li>',
+      '      <li><span class="meta-label">Tipe &amp; Format Media</span><span class="meta-val">Laboratorium Maya Interaktif (SPA HTML/CSS/JS, Rasio 16:9)</span></li>',
+      '      <li><span class="meta-label">Target Perangkat Utama</span><span class="meta-val">Interactive Flat Panel (IFP) &amp; layar sentuh lintas OS/peramban</span></li>',
+      '    </ul>',
+      '    <div><span class="badge-offline">&#10003; 100% Offline &bull; Tanpa Server Eksternal</span></div>',
+      '  </section>',
+
+      '  <section class="card creator-card" aria-labelledby="credit-section-title">',
+      '    <h2 class="section-heading-sm" id="credit-section-title" style="font-size: 1.15rem; margin-bottom: 0;">Kredit Aset, Referensi &amp; Kepatuhan</h2>',
+      '    <ul class="credit-list">',
+      '      <li><strong>Aset Visual:</strong> Seluruh ikon, diagram skema teori, dan ilustrasi simulasi dibangun secara kustom menggunakan vektor <strong>SVG offline</strong> bebas hak cipta (tidak memuat gambar stok berbayar maupun gambar hasil generator AI eksternal).</li>',
+      '      <li><strong>Aset Audio:</strong> Efek suara antarmuka disintesis secara lokal menggunakan <strong>Web Audio API</strong> (0 KB file eksternal, bebas hak cipta) dan dapat dimatikan kapan saja lewat tombol <em>Suara</em>.</li>',
+      '      <li><strong>Rujukan Substansi:</strong> Konsep Hukum Ohm, Hukum I Kirchhoff, daya listrik, serta analisis rangkaian seri, paralel, dan campuran selaras dengan buku teks Fisika kurikulum yang berlaku (Kemendikdasmen).</li>',
+      '      <li><strong>Asumsi Model:</strong> Simulasi menggunakan model catu daya ideal (<em>r</em> = 0 &Omega;) dan kabel penghubung ideal tanpa hambatan.</li>',
+      '      <li><strong>Privasi &amp; Keamanan:</strong> Seluruh catatan pengamatan LKPD hanya disimpan sementara di perangkat pengguna tanpa dikirim ke server mana pun, serta bebas konten komersial atau tautan berbayar.</li>',
+      '    </ul>',
+      '    <div class="creator-actions">',
+      '      <button type="button" class="btn btn-primary" data-nav-target="simulasi">Kembali ke Simulasi</button>',
+      '      <button type="button" class="btn btn-secondary" data-nav-target="cover">Ke Laman Muka</button>',
+      '    </div>',
+      '  </section>',
+      '</div>'
+    ].join("\n");
+  }
+
+  /* -------------------------------------------------------------------
+     API PUBLIK UNTUK MODUL LAIN (simulation.js, lkpd-evaluasi.js, audio.js)
+     ------------------------------------------------------------------- */
+  window.LabApp = {
+    STEPS: STEPS,
+    getState: function () {
+      return state;
+    },
+    goToStep: goToStep,
+    setActiveTab: setActiveTab,
+    showToast: showToast,
+    showConfirmModal: showConfirmModal,
+    closeConfirmModal: closeConfirmModal,
+    playSfx: playSfx,
+    isAudioMuted: function () {
+      return state.audioMuted;
+    },
+    escapeHtml: escapeHtml,
+    safeSave: safeSave,
+    safeLoad: safeLoad,
+    updateLkpdBadge: updateLkpdBadge,
+    onStepChange: function (listener) {
+      if (typeof listener === "function") {
+        state.stepChangeListeners.push(listener);
+      }
+    }
+  };
+
+  /* -------------------------------------------------------------------
+     INISIALISASI APLIKASI
+     ------------------------------------------------------------------- */
+  function init() {
+    renderCoverVisual();
+    renderPanduanPanels();
+    renderKreatorScreen();
+
+    bindConfirmModalEvents();
+    bindAudioToggle();
+    bindNavigationEvents();
+    bindTabEvents();
+
+    setActiveTab("panduan", state.activeTabs.panduan, { silent: true });
+    setActiveTab("lkpd", state.activeTabs.lkpd, { silent: true });
+    goToStep("cover", { silent: true });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();
