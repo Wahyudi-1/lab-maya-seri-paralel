@@ -1,11 +1,10 @@
 /* =====================================================================
    Lab Maya: Rangkaian Listrik Seri dan Paralel
-   Modul LKPD & Evaluasi (js/lkpd-evaluasi.js)
-   Versi Diperbaiki (Hardening Tahap 3E, Validasi Ketat & Guard Lintas OS)
-   - Tabel Pengamatan otomatis & manual + 3 Pertanyaan Refleksi
+   Modul LKPD & Evaluasi (js/lkpd-evaluasi.js) - Versi Patch IFP & Kurasi
+   - Tabel Pengamatan otomatis & manual (draf & scroll terjaga) + 3 Refleksi
    - Ekspor/Salin 100% Lokal (Clipboard + TXT + CSV + Pratinjau Teks)
-   - Kuis Evaluasi 5 Soal Studi Kasus + Umpan Balik Langsung & Skor
-   - Aman Iframe Sandbox, Kompatibel Chrome 64+ / Safari 12+
+   - Kuis Evaluasi 5 Soal Studi Kasus + Navigasi Tinjau Pembahasan Utuh
+   - Target sentuh IFP (>=44px), subskrip HTML aman-XSS, 100% ES5 offline
    ===================================================================== */
 
 (function () {
@@ -18,6 +17,19 @@
   var MAX_STUDENT_LEN = 60;
   var MAX_NOTE_LEN = 40;
   var MAX_REFL_LEN = 1500;
+  var MAX_MANUAL_NUM = 1000000;
+
+  var FOCUS_ATTRS_LKPD = [
+    "data-lkpd-action",
+    "data-lkpd-del",
+    "data-lkpd-refl"
+  ];
+  var FOCUS_ATTRS_EVAL = [
+    "data-quiz-jump",
+    "data-quiz-action",
+    "data-quiz-answer",
+    "data-nav-target"
+  ];
 
   var REFLECTION_QUESTIONS = [
     {
@@ -33,7 +45,7 @@
     {
       id: "q3",
       label:
-        "3. Berdasarkan Skenario 3 (R₂ putus), jelaskan perbedaan seri, paralel, dan campuran, lalu simpulkan instalasi rumah terbaik."
+        "3. Berdasarkan Skenario 3 (R2 putus), jelaskan perbedaan seri, paralel, dan campuran, lalu simpulkan instalasi rumah terbaik."
     }
   ];
 
@@ -42,61 +54,61 @@
       id: "s1",
       topic: "Rangkaian Seri",
       stem:
-        "Tiga lampu pijar dipasang seri pada catu daya ideal 12 V dengan hambatan R₁ = 2 Ω, R₂ = 4 Ω, dan R₃ = 6 Ω. Berapakah kuat arus (I₂) dan beda potensial (V₂) pada lampu R₂?",
+        "Tiga lampu pijar dipasang seri pada catu daya ideal 12 V dengan hambatan R1 = 2 Ω, R2 = 4 Ω, dan R3 = 6 Ω. Berapakah kuat arus (I2) dan beda potensial (V2) pada lampu R2?",
       options: [
-        "I₂ = 1,00 A dan V₂ = 4,00 V",
-        "I₂ = 1,00 A dan V₂ = 12,00 V",
-        "I₂ = 3,00 A dan V₂ = 12,00 V",
-        "I₂ = 0,33 A dan V₂ = 1,33 V"
+        "I2 = 1,00 A dan V2 = 4,00 V",
+        "I2 = 1,00 A dan V2 = 12,00 V",
+        "I2 = 3,00 A dan V2 = 12,00 V",
+        "I2 = 0,33 A dan V2 = 1,33 V"
       ],
       correctIndex: 0,
       explanation:
-        "Hambatan seri Rₛ = 2 + 4 + 6 = 12 Ω, sehingga arus total I = V/Rₛ = 12/12 = 1,00 A (sama di semua lampu). Tegangan di R₂ adalah V₂ = I × R₂ = 1,00 × 4 = 4,00 V."
+        "Hambatan seri R_s = 2 + 4 + 6 = 12 Ω, sehingga arus total I = V/R_s = 12/12 = 1,00 A (sama di semua lampu). Tegangan di R2 adalah V2 = I × R2 = 1,00 × 4 = 4,00 V."
     },
     {
       id: "s2",
       topic: "Paralel & Hukum I Kirchhoff",
       stem:
-        "Tiga resistor R₁ = 3 Ω, R₂ = 6 Ω, dan R₃ = 12 Ω dirangkai paralel pada baterai ideal 12 V. Berapakah kuat arus cabang I₁ dan arus total I_tot dari baterai?",
+        "Tiga resistor R1 = 3 Ω, R2 = 6 Ω, dan R3 = 12 Ω dirangkai paralel pada baterai ideal 12 V. Berapakah kuat arus cabang I1 dan arus total I_tot dari baterai?",
       options: [
-        "I₁ = 1,00 A dan I_tot = 7,00 A",
-        "I₁ = 4,00 A dan I_tot = 7,00 A",
-        "I₁ = 4,00 A dan I_tot = 12,00 A",
-        "I₁ = 2,00 A dan I_tot = 4,00 A"
+        "I1 = 1,00 A dan I_tot = 7,00 A",
+        "I1 = 4,00 A dan I_tot = 7,00 A",
+        "I1 = 4,00 A dan I_tot = 12,00 A",
+        "I1 = 2,00 A dan I_tot = 4,00 A"
       ],
       correctIndex: 1,
       explanation:
-        "Pada rangkaian paralel tiap cabang mendapat 12 V: I₁ = 12/3 = 4,00 A, I₂ = 12/6 = 2,00 A, dan I₃ = 12/12 = 1,00 A. Hukum I Kirchhoff: I_tot = 4 + 2 + 1 = 7,00 A."
+        "Pada rangkaian paralel tiap cabang mendapat 12 V: I1 = 12/3 = 4,00 A, I2 = 12/6 = 2,00 A, dan I3 = 12/12 = 1,00 A. Hukum I Kirchhoff: I_tot = 4 + 2 + 1 = 7,00 A."
     },
     {
       id: "s3",
       topic: "Daya & Kecerahan Lampu",
       stem:
-        "Dua lampu memiliki hambatan L₁ = 3 Ω dan L₂ = 12 Ω lalu diuji pada sumber ideal 12 V. Jika mula-mula disusun seri kemudian diubah paralel, lampu manakah yang paling terang pada tiap susunan?",
+        "Dua lampu memiliki hambatan L1 = 3 Ω dan L2 = 12 Ω lalu diuji pada sumber ideal 12 V. Jika mula-mula disusun seri kemudian diubah paralel, lampu manakah yang paling terang pada tiap susunan?",
       options: [
-        "Pada seri L₁ paling terang; pada paralel L₂ paling terang.",
-        "Pada kedua susunan, L₁ selalu paling terang karena hambatannya kecil.",
-        "Pada seri L₂ paling terang (P = I²R); pada paralel L₁ paling terang (P = V²/R).",
+        "Pada seri L1 paling terang; pada paralel L2 paling terang.",
+        "Pada kedua susunan, L1 selalu paling terang karena hambatannya kecil.",
+        "Pada seri L2 paling terang (P = I²R); pada paralel L1 paling terang (P = V²/R).",
         "Pada seri dan paralel keduanya menyala sama terang karena sumber tegangannya sama."
       ],
       correctIndex: 2,
       explanation:
-        "Saat seri, arus sama (0,8 A): P₁ = 1,92 W dan P₂ = 7,68 W sehingga L₂ paling terang. Saat paralel, tegangan sama (12 V): P₁ = 48 W dan P₂ = 12 W sehingga L₁ paling terang."
+        "Saat seri, arus sama (0,8 A): P1 = 1,92 W dan P2 = 7,68 W sehingga L2 paling terang. Saat paralel, tegangan sama (12 V): P1 = 48 W dan P2 = 12 W sehingga L1 paling terang."
     },
     {
       id: "s4",
       topic: "Rangkaian Campuran",
       stem:
-        "Pada rangkaian campuran R₁ = 6 Ω dipasang seri terhadap paralel (R₂ = 6 Ω dan R₃ = 6 Ω) dengan sumber 12 V. Apa yang terjadi pada L₁ dan L₃ saat lampu L₂ putus?",
+        "Pada rangkaian campuran R1 = 6 Ω dipasang seri terhadap paralel (R2 = 6 Ω dan R3 = 6 Ω) dengan sumber 12 V. Apa yang terjadi pada L1 dan L3 saat lampu L2 putus?",
       options: [
-        "L₁ dan L₃ sama-sama padam karena rangkaian berubah menjadi terbuka.",
-        "L₁ tetap sama terang, sedangkan L₃ padam mengikuti L₂.",
-        "L₁ menyala lebih terang, sedangkan L₃ meredup karena hambatan total turun.",
-        "L₁ meredup (daya 10,7 W → 6,0 W), sedangkan L₃ menyala lebih terang (2,7 W → 6,0 W)."
+        "L1 dan L3 sama-sama padam karena rangkaian berubah menjadi terbuka.",
+        "L1 tetap sama terang, sedangkan L3 padam mengikuti L2.",
+        "L1 menyala lebih terang, sedangkan L3 meredup karena hambatan total turun.",
+        "L1 meredup (daya 10,7 W -> 6,0 W), sedangkan L3 menyala lebih terang (2,7 W -> 6,0 W)."
       ],
       correctIndex: 3,
       explanation:
-        "Awalnya R_p = 3 Ω dan R_tot = 9 Ω (I₁ = 1,33 A; P₁ = 10,67 W; V₂₃ = 4 V; P₃ = 2,67 W). Saat L₂ putus, L₁ dan L₃ menjadi seri murni (R_tot = 12 Ω; I = 1,00 A; V₁ = V₃ = 6 V; P₁ = P₃ = 6,00 W)."
+        "Awalnya R_p = 3 Ω dan R_tot = 9 Ω (I1 = 1,33 A; P1 = 10,67 W; V23 = 4 V; P3 = 2,67 W). Saat L2 putus, L1 dan L3 menjadi seri murni (R_tot = 12 Ω; I = 1,00 A; V1 = V3 = 6 V; P1 = P3 = 6,00 W)."
     },
     {
       id: "s5",
@@ -115,6 +127,32 @@
     }
   ];
 
+  var MANUAL_FIELD_MAP = {
+    "man-topo": "topology",
+    "man-v": "v",
+    "man-r1": "r1",
+    "man-r2": "r2",
+    "man-r3": "r3",
+    "man-rtot": "rTot",
+    "man-itot": "iTot",
+    "man-ptot": "pTot",
+    "man-note": "note"
+  };
+
+  function createEmptyManualDraft() {
+    return {
+      topology: "series",
+      v: "12",
+      r1: "6",
+      r2: "6",
+      r3: "6",
+      rTot: "",
+      iTot: "",
+      pTot: "",
+      note: ""
+    };
+  }
+
   var records = [];
   var meta = {
     studentLabel: "",
@@ -126,11 +164,12 @@
     showSummary: false
   };
   var manualFormOpen = false;
+  var manualDraft = createEmptyManualDraft();
   var copyFallbackOpen = false;
   var idSequence = 0;
 
   /* -------------------------------------------------------------------
-     UTILITAS FORMAT, SANITASI & NORMALISASI DATA
+     UTILITAS FORMAT, SANITASI, FOKUS & NORMALISASI DATA
      ------------------------------------------------------------------- */
   function esc(text) {
     if (window.LabApp && typeof window.LabApp.escapeHtml === "function") {
@@ -144,8 +183,96 @@
       .replace(/'/g, "&#39;");
   }
 
+  /* Sanitasi XSS terlebih dahulu, lalu format notasi subskrip & panah aman ES5 */
+  function formatSubHtml(text) {
+    return esc(text)
+      .replace(/-&gt;/g, "&rarr;")
+      .replace(/(^|[^A-Za-z0-9])([RIPV])_(tot|p|s)(?![0-9A-Za-z])/g, "$1$2<sub>$3</sub>")
+      .replace(/(^|[^A-Za-z0-9])([RLIVP])(23|[123])(?![0-9A-Za-z])/g, "$1$2<sub>$3</sub>");
+  }
+
   function hasOwn(obj, key) {
     return Object.prototype.hasOwnProperty.call(obj, key);
+  }
+
+  function findClosest(el, selector) {
+    var cur = el;
+    while (cur && cur.nodeType !== 1) {
+      cur = cur.parentNode;
+    }
+    if (!cur) return null;
+    if (typeof cur.closest === "function") {
+      return cur.closest(selector);
+    }
+    var matches = cur.matches || cur.msMatchesSelector || cur.webkitMatchesSelector;
+    while (cur && cur.nodeType === 1) {
+      if (matches && matches.call(cur, selector)) return cur;
+      cur = cur.parentNode;
+    }
+    return null;
+  }
+
+  function getFocusDescriptor(container, attrs) {
+    var activeEl = document.activeElement;
+    if (!container || !activeEl || !container.contains(activeEl)) return null;
+    if (activeEl.id) return "#" + activeEl.id;
+    var i;
+    for (i = 0; i < attrs.length; i++) {
+      var attr = attrs[i];
+      if (activeEl.hasAttribute && activeEl.hasAttribute(attr)) {
+        var val = activeEl.getAttribute(attr);
+        return val !== null && val !== ""
+          ? "[" + attr + '="' + val + '"]'
+          : "[" + attr + "]";
+      }
+    }
+    return null;
+  }
+
+  function restoreFocusDescriptor(container, selector) {
+    if (!container || !selector) return;
+    var target = container.querySelector(selector);
+    if (target && !target.disabled && typeof target.focus === "function") {
+      try {
+        target.focus();
+      } catch (err) {
+        /* Tidak kritis */
+      }
+    }
+  }
+
+  function pad2(n) {
+    return n < 10 ? "0" + n : String(n);
+  }
+
+  function safeTimeStr() {
+    try {
+      return new Date().toLocaleTimeString("id-ID", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit"
+      });
+    } catch (err) {
+      var now = new Date();
+      return pad2(now.getHours()) + ":" + pad2(now.getMinutes()) + ":" + pad2(now.getSeconds());
+    }
+  }
+
+  function safeDateTimeStr() {
+    try {
+      return new Date().toLocaleString("id-ID");
+    } catch (err) {
+      var now = new Date();
+      return (
+        pad2(now.getDate()) +
+        "/" +
+        pad2(now.getMonth() + 1) +
+        "/" +
+        now.getFullYear() +
+        " " +
+        safeTimeStr()
+      );
+    }
   }
 
   function notify(msg, durationMs) {
@@ -177,7 +304,8 @@
     if (val === null || val === undefined || val === "") return null;
     var n = Number(val);
     if (isNaN(n) || !isFinite(n)) return null;
-    return Number(n.toFixed(2));
+    var rounded = Number(n.toFixed(2));
+    return Math.abs(rounded) < 1e-9 ? 0 : rounded;
   }
 
   function parseOptionalNumber(val) {
@@ -191,7 +319,11 @@
     if (isNaN(n) || !isFinite(n)) {
       return { valid: false, value: null };
     }
-    return { valid: true, value: Number(n.toFixed(2)) };
+    if (Math.abs(n) > MAX_MANUAL_NUM) {
+      return { valid: false, overflow: true, value: null };
+    }
+    var rounded = Number(n.toFixed(2));
+    return { valid: true, value: Math.abs(rounded) < 1e-9 ? 0 : rounded };
   }
 
   function normalizeTopology(topo) {
@@ -218,6 +350,7 @@
     var num = Number(val);
     if (isNaN(num)) return "—";
     if (!isFinite(num)) return "∞";
+    if (Math.abs(num) < 1e-9) num = 0;
     var d = typeof digits === "number" ? digits : 2;
     return num.toFixed(d).replace(".", ",");
   }
@@ -349,6 +482,7 @@
         !isNaN(idx) && idx >= 0 && idx < QUIZ_QUESTIONS.length ? idx : 0;
 
       var cleanAnswers = {};
+      var ansCount = 0;
       if (loadedQuiz.answers && typeof loadedQuiz.answers === "object") {
         var qIdx;
         for (qIdx = 0; qIdx < QUIZ_QUESTIONS.length; qIdx++) {
@@ -362,12 +496,13 @@
               ansVal < q.options.length
             ) {
               cleanAnswers[q.id] = ansVal;
+              ansCount += 1;
             }
           }
         }
       }
       quizState.answers = cleanAnswers;
-      quizState.showSummary = Boolean(loadedQuiz.showSummary);
+      quizState.showSummary = ansCount > 0 && Boolean(loadedQuiz.showSummary);
     }
 
     if (typeof window.LabApp.updateLkpdBadge === "function") {
@@ -379,9 +514,9 @@
     if (rec.isManual) return rec.manualNote || "Input manual";
     if (!rec.mainSwitch) return "Sakelar OFF";
     var broken = [];
-    if (!rec.active1) broken.push("R₁");
-    if (!rec.active2) broken.push("R₂");
-    if (!rec.active3) broken.push("R₃");
+    if (!rec.active1) broken.push("R1");
+    if (!rec.active2) broken.push("R2");
+    if (!rec.active3) broken.push("R3");
     return broken.length ? broken.join(", ") + " putus" : "Semua ON";
   }
 
@@ -410,7 +545,7 @@
 
   function buildTextSummary() {
     var lines = [];
-    var nowStr = new Date().toLocaleString("id-ID");
+    var nowStr = safeDateTimeStr();
     var qStat = buildQuizScore();
 
     lines.push("RINGKASAN LKPD — RANGKAIAN LISTRIK SERI DAN PARALEL");
@@ -601,10 +736,19 @@
       ta.setAttribute("readonly", "readonly");
       ta.style.position = "fixed";
       ta.style.top = "0";
-      ta.style.left = "-9999px";
-      ta.style.opacity = "0";
+      ta.style.left = "0";
+      ta.style.width = "1px";
+      ta.style.height = "1px";
+      ta.style.padding = "0";
+      ta.style.border = "0";
+      ta.style.opacity = "0.01";
+      ta.style.pointerEvents = "none";
       document.body.appendChild(ta);
-      ta.focus();
+      try {
+        ta.focus({ preventScroll: true });
+      } catch (focusErr) {
+        ta.focus();
+      }
       ta.select();
       if (typeof ta.setSelectionRange === "function") {
         ta.setSelectionRange(0, text.length);
@@ -669,7 +813,8 @@
   /* -------------------------------------------------------------------
      TAMBAH & HAPUS DATA LKPD
      ------------------------------------------------------------------- */
-  function addRecord(rawRecord) {
+  function addRecord(rawRecord, options) {
+    var opts = options || {};
     var record = normalizeRecord(rawRecord);
     if (!record) {
       notify("Data pengamatan tidak valid dan tidak dapat disimpan.", 2600);
@@ -686,7 +831,9 @@
     }
     records.push(record);
     saveRecords();
-    renderLkpdPanel();
+    if (!opts.skipRender) {
+      renderLkpdPanel();
+    }
     playSfx("record");
     notify(
       "Data #" +
@@ -718,26 +865,45 @@
     notify("Baris data dihapus.", 1600);
   }
 
-  function handleManualSubmit() {
-    var topoEl = document.getElementById("man-topo");
-    var vEl = document.getElementById("man-v");
-    var r1El = document.getElementById("man-r1");
-    var r2El = document.getElementById("man-r2");
-    var r3El = document.getElementById("man-r3");
-    var rtEl = document.getElementById("man-rtot");
-    var itEl = document.getElementById("man-itot");
-    var ptEl = document.getElementById("man-ptot");
-    var noteEl = document.getElementById("man-note");
+  function syncManualDraftFromDom() {
+    var id;
+    for (id in MANUAL_FIELD_MAP) {
+      if (!hasOwn(MANUAL_FIELD_MAP, id)) continue;
+      var el = document.getElementById(id);
+      if (el) {
+        manualDraft[MANUAL_FIELD_MAP[id]] =
+          id === "man-topo"
+            ? normalizeTopology(el.value)
+            : String(el.value || "");
+      }
+    }
+  }
 
-    var topo = normalizeTopology(topoEl ? topoEl.value : "series");
-    var pv = parseOptionalNumber(vEl ? vEl.value : "");
-    var pr1 = parseOptionalNumber(r1El ? r1El.value : "");
-    var pr2 = parseOptionalNumber(r2El ? r2El.value : "");
-    var pr3 = parseOptionalNumber(r3El ? r3El.value : "");
-    var prTot = parseOptionalNumber(rtEl ? rtEl.value : "");
-    var piTot = parseOptionalNumber(itEl ? itEl.value : "");
-    var ppTot = parseOptionalNumber(ptEl ? ptEl.value : "");
-    var note = noteEl ? noteEl.value.trim().slice(0, MAX_NOTE_LEN) : "";
+  function handleManualSubmit() {
+    syncManualDraftFromDom();
+
+    var topo = normalizeTopology(manualDraft.topology);
+    var pv = parseOptionalNumber(manualDraft.v);
+    var pr1 = parseOptionalNumber(manualDraft.r1);
+    var pr2 = parseOptionalNumber(manualDraft.r2);
+    var pr3 = parseOptionalNumber(manualDraft.r3);
+    var prTot = parseOptionalNumber(manualDraft.rTot);
+    var piTot = parseOptionalNumber(manualDraft.iTot);
+    var ppTot = parseOptionalNumber(manualDraft.pTot);
+    var note = String(manualDraft.note || "").trim().slice(0, MAX_NOTE_LEN);
+
+    if (
+      pv.overflow ||
+      pr1.overflow ||
+      pr2.overflow ||
+      pr3.overflow ||
+      prTot.overflow ||
+      piTot.overflow ||
+      ppTot.overflow
+    ) {
+      notify("Nilai angka terlalu besar (maks. 1.000.000).", 3000);
+      return;
+    }
 
     if (
       !pv.valid ||
@@ -764,13 +930,13 @@
     var pTot = ppTot.value;
 
     if (v === null || r1 === null || r2 === null || r3 === null) {
-      notify("Isi minimal nilai V, R₁, R₂, dan R₃ dengan angka yang valid.", 2600);
+      notify("Isi minimal nilai V, R1, R2, dan R3 dengan angka yang valid.", 2600);
       return;
     }
 
     if (v <= 0 || r1 <= 0 || r2 <= 0 || r3 <= 0) {
       notify(
-        "Nilai tegangan V dan hambatan R₁, R₂, R₃ harus lebih besar dari 0.",
+        "Nilai tegangan V dan hambatan R1, R2, R3 harus lebih besar dari 0.",
         2800
       );
       return;
@@ -795,48 +961,54 @@
       return;
     }
 
-    var savedOk = addRecord({
-      id: nextUniqueId("man"),
-      isManual: true,
-      manualNote: note || "Input manual",
-      recordedAt: new Date().toLocaleTimeString("id-ID", {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit"
-      }),
-      topology: topo,
-      topologyLabel: topologyDisplayLabel(topo),
-      mainSwitch: true,
-      voltage: v,
-      r1: r1,
-      r2: r2,
-      r3: r3,
-      active1: true,
-      active2: true,
-      active3: true,
-      rTotal: rTot,
-      iTotal: iTot,
-      pTotal: pTot,
-      i1: null,
-      i2: null,
-      i3: null,
-      v1: null,
-      v2: null,
-      v3: null
-    });
+    var savedOk = addRecord(
+      {
+        id: nextUniqueId("man"),
+        isManual: true,
+        manualNote: note || "Input manual",
+        recordedAt: safeTimeStr(),
+        topology: topo,
+        topologyLabel: topologyDisplayLabel(topo),
+        mainSwitch: true,
+        voltage: v,
+        r1: r1,
+        r2: r2,
+        r3: r3,
+        active1: true,
+        active2: true,
+        active3: true,
+        rTotal: rTot,
+        iTotal: iTot,
+        pTotal: pTot,
+        i1: null,
+        i2: null,
+        i3: null,
+        v1: null,
+        v2: null,
+        v3: null
+      },
+      { skipRender: true }
+    );
 
     if (savedOk) {
       manualFormOpen = false;
-      renderLkpdPanel();
+      manualDraft = createEmptyManualDraft();
+      renderLkpdPanel('[data-lkpd-action="toggle-manual"]');
     }
   }
 
   /* -------------------------------------------------------------------
      RENDER TAB 1: LKPD PENGAMATAN, REFLEKSI & EKSPOR LOKAL
      ------------------------------------------------------------------- */
-  function renderLkpdPanel() {
+  function renderLkpdPanel(explicitFocusSelector) {
     var panel = document.getElementById("panel-lkpd");
     if (!panel) return;
+
+    var prevFocus =
+      explicitFocusSelector || getFocusDescriptor(panel, FOCUS_ATTRS_LKPD);
+    var oldTableWrap = panel.querySelector(".lkpd-table-wrap");
+    var prevScrollLeft = oldTableWrap ? oldTableWrap.scrollLeft : 0;
+    var prevScrollTop = oldTableWrap ? oldTableWrap.scrollTop : 0;
 
     var rowsHtml = "";
     if (!records.length) {
@@ -866,7 +1038,7 @@
             formatTriple(rec.r1, rec.r2, rec.r3) +
             "</td>" +
             "<td>" +
-            esc(statusSummary(rec)) +
+            formatSubHtml(statusSummary(rec)) +
             "</td>" +
             '<td class="cell-mono">' +
             formatRTotal(rec, false) +
@@ -887,6 +1059,8 @@
             esc(rec.id) +
             '" aria-label="Hapus baris ' +
             (i + 1) +
+            " " +
+            esc(rec.topologyLabel) +
             '">Hapus</button></td>' +
             "</tr>"
         );
@@ -896,21 +1070,26 @@
 
     var manualHtml = "";
     if (manualFormOpen) {
+      var d = manualDraft;
       manualHtml = [
-        '<div class="manual-entry-card" aria-label="Formulir tambah baris manual">',
+        '<div class="manual-entry-card" role="region" aria-label="Formulir tambah baris manual">',
         '  <strong style="font-size: 0.88rem; color: var(--primary-dark);">Tambah Baris Pengamatan Manual</strong>',
         '  <div class="manual-entry-grid">',
-        '    <div class="field-group"><label class="field-label" for="man-topo">Topologi</label><select id="man-topo" class="form-input"><option value="series">Seri</option><option value="parallel">Paralel</option><option value="mixed">Campuran</option></select></div>',
-        '    <div class="field-group"><label class="field-label" for="man-v">V (V)</label><input type="text" inputmode="decimal" id="man-v" class="form-input" value="12"></div>',
-        '    <div class="field-group"><label class="field-label" for="man-r1">R₁ (Ω)</label><input type="text" inputmode="decimal" id="man-r1" class="form-input" value="6"></div>',
-        '    <div class="field-group"><label class="field-label" for="man-r2">R₂ (Ω)</label><input type="text" inputmode="decimal" id="man-r2" class="form-input" value="6"></div>',
-        '    <div class="field-group"><label class="field-label" for="man-r3">R₃ (Ω)</label><input type="text" inputmode="decimal" id="man-r3" class="form-input" value="6"></div>',
-        '    <div class="field-group"><label class="field-label" for="man-rtot">R_tot (Ω)</label><input type="text" inputmode="decimal" id="man-rtot" class="form-input" placeholder="Opsional"></div>',
-        '    <div class="field-group"><label class="field-label" for="man-itot">I_tot (A)</label><input type="text" inputmode="decimal" id="man-itot" class="form-input" placeholder="Opsional"></div>',
-        '    <div class="field-group"><label class="field-label" for="man-ptot">P_tot (W)</label><input type="text" inputmode="decimal" id="man-ptot" class="form-input" placeholder="Opsional"></div>',
-        '    <div class="field-group" style="grid-column: span 4;"><label class="field-label" for="man-note">Catatan / Status</label><input type="text" id="man-note" class="form-input" maxlength="' +
+        '    <div class="field-group"><label class="field-label" for="man-topo">Topologi</label><select id="man-topo" class="form-input">' +
+          '<option value="series"' + (d.topology === "series" ? " selected" : "") + ">Seri</option>" +
+          '<option value="parallel"' + (d.topology === "parallel" ? " selected" : "") + ">Paralel</option>" +
+          '<option value="mixed"' + (d.topology === "mixed" ? " selected" : "") + ">Campuran</option>" +
+          "</select></div>",
+        '    <div class="field-group"><label class="field-label" for="man-v">V (V)</label><input type="text" inputmode="decimal" maxlength="12" id="man-v" class="form-input" value="' + esc(d.v) + '"></div>',
+        '    <div class="field-group"><label class="field-label" for="man-r1">R<sub>1</sub> (Ω)</label><input type="text" inputmode="decimal" maxlength="12" id="man-r1" class="form-input" value="' + esc(d.r1) + '"></div>',
+        '    <div class="field-group"><label class="field-label" for="man-r2">R<sub>2</sub> (Ω)</label><input type="text" inputmode="decimal" maxlength="12" id="man-r2" class="form-input" value="' + esc(d.r2) + '"></div>',
+        '    <div class="field-group"><label class="field-label" for="man-r3">R<sub>3</sub> (Ω)</label><input type="text" inputmode="decimal" maxlength="12" id="man-r3" class="form-input" value="' + esc(d.r3) + '"></div>',
+        '    <div class="field-group"><label class="field-label" for="man-rtot">R<sub>tot</sub> (Ω)</label><input type="text" inputmode="decimal" maxlength="12" id="man-rtot" class="form-input" placeholder="Opsional" value="' + esc(d.rTot) + '"></div>',
+        '    <div class="field-group"><label class="field-label" for="man-itot">I<sub>tot</sub> (A)</label><input type="text" inputmode="decimal" maxlength="12" id="man-itot" class="form-input" placeholder="Opsional" value="' + esc(d.iTot) + '"></div>',
+        '    <div class="field-group"><label class="field-label" for="man-ptot">P<sub>tot</sub> (W)</label><input type="text" inputmode="decimal" maxlength="12" id="man-ptot" class="form-input" placeholder="Opsional" value="' + esc(d.pTot) + '"></div>',
+        '    <div class="field-group" style="grid-column: 1 / -1;"><label class="field-label" for="man-note">Catatan / Status</label><input type="text" id="man-note" class="form-input" maxlength="' +
           MAX_NOTE_LEN +
-          '" placeholder="Misal: Prediksi sebelum uji"></div>',
+          '" placeholder="Misal: Prediksi sebelum uji" value="' + esc(d.note) + '"></div>',
         "  </div>",
         '  <div class="manual-entry-actions">',
         '    <button type="button" class="btn btn-secondary" data-lkpd-action="manual-cancel">Batal</button>',
@@ -929,7 +1108,7 @@
           '<label class="reflection-q" for="refl-' +
           rq.id +
           '">' +
-          esc(rq.label) +
+          formatSubHtml(rq.label) +
           "</label>" +
           '<textarea id="refl-' +
           rq.id +
@@ -948,11 +1127,11 @@
     if (copyFallbackOpen) {
       fallbackHtml = [
         '<div class="copy-fallback-box">',
-        '  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">',
+        '  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">',
         '    <strong style="font-size:0.86rem; color:var(--primary-dark);">Pratinjau Teks Ringkasan (Siap Disalin Manual)</strong>',
         '    <div style="display:flex; gap:6px;">',
-        '      <button type="button" class="btn btn-primary" style="min-height:36px; padding:4px 10px; font-size:0.8rem;" data-lkpd-action="select-preview">Pilih Semua</button>',
-        '      <button type="button" class="btn btn-secondary" style="min-height:36px; padding:4px 10px; font-size:0.8rem;" data-lkpd-action="close-preview">Tutup</button>',
+        '      <button type="button" class="btn btn-primary" style="min-height:44px; padding:6px 14px; font-size:0.82rem;" data-lkpd-action="select-preview">Pilih Semua</button>',
+        '      <button type="button" class="btn btn-secondary" style="min-height:44px; padding:6px 14px; font-size:0.82rem;" data-lkpd-action="close-preview">Tutup</button>',
         "    </div>",
         "  </div>",
         '  <textarea id="lkpd-preview-textarea" class="form-textarea" readonly aria-label="Teks ringkasan LKPD">' +
@@ -992,12 +1171,12 @@
       "        <th>#</th>",
       "        <th>Topologi</th>",
       "        <th>V (V)</th>",
-      "        <th>R₁/R₂/R₃ (Ω)</th>",
+      "        <th>R<sub>1</sub>/R<sub>2</sub>/R<sub>3</sub> (Ω)</th>",
       "        <th>Status</th>",
       "        <th>R<sub>tot</sub> (Ω)</th>",
       "        <th>I<sub>tot</sub> (A)</th>",
-      "        <th>I₁/I₂/I₃ (A)</th>",
-      "        <th>V₁/V₂/V₃ (V)</th>",
+      "        <th>I<sub>1</sub>/I<sub>2</sub>/I<sub>3</sub> (A)</th>",
+      "        <th>V<sub>1</sub>/V<sub>2</sub>/V<sub>3</sub> (V)</th>",
       "        <th>P<sub>tot</sub> (W)</th>",
       "        <th>Aksi</th>",
       "      </tr>",
@@ -1022,14 +1201,25 @@
 
       fallbackHtml
     ].join("\n");
+
+    var newTableWrap = panel.querySelector(".lkpd-table-wrap");
+    if (newTableWrap) {
+      newTableWrap.scrollLeft = prevScrollLeft;
+      newTableWrap.scrollTop = prevScrollTop;
+    }
+
+    restoreFocusDescriptor(panel, prevFocus);
   }
 
   /* -------------------------------------------------------------------
      RENDER TAB 2: EVALUASI 5 SOAL STUDI KASUS (1 SOAL FOKUS IFP)
      ------------------------------------------------------------------- */
-  function renderEvaluasiPanel() {
+  function renderEvaluasiPanel(explicitFocusSelector) {
     var panel = document.getElementById("panel-evaluasi");
     if (!panel) return;
+
+    var prevFocus =
+      explicitFocusSelector || getFocusDescriptor(panel, FOCUS_ATTRS_EVAL);
 
     var stats = buildQuizScore();
     var pills = [];
@@ -1048,7 +1238,7 @@
           mark = " ✓";
         } else {
           cls += " is-wrong";
-          mark = " ✕";
+          mark = " ×";
         }
       }
       pills.push(
@@ -1085,7 +1275,7 @@
         " &bull; Skor: " +
         stats.score +
         "</span>",
-      '    <button type="button" class="btn btn-outline-danger" style="min-height:42px; padding:6px 12px; font-size:0.84rem;" data-quiz-action="reset"' +
+      '    <button type="button" class="btn btn-outline-danger" style="min-height:44px; padding:6px 14px; font-size:0.84rem;" data-quiz-action="reset"' +
         (stats.answered ? "" : " disabled") +
         ">Ulangi Kuis</button>",
       "  </div>",
@@ -1113,7 +1303,7 @@
       } else if (stats.score >= 60) {
         predicate = "Baik — Terus Berlatih";
         advice =
-          "Konsep dasar sudah terbentuk. Buka kembali soal bertanda ✕ untuk membaca pembahasannya.";
+          "Konsep dasar sudah terbentuk. Buka kembali soal bertanda × untuk membaca pembahasannya.";
       }
 
       var reviewChips = [];
@@ -1131,7 +1321,7 @@
             "Soal " +
             (i + 1) +
             "<br>" +
-            (rqHasAns ? (isRight ? "✓ Benar" : "✕ Salah") : "Belum") +
+            (rqHasAns ? (isRight ? "✓ Benar" : "× Salah") : "Belum") +
             "</button>"
         );
       }
@@ -1166,6 +1356,8 @@
         "  </div>",
         "</section>"
       ].join("\n");
+
+      restoreFocusDescriptor(panel, prevFocus);
       return;
     }
 
@@ -1186,7 +1378,7 @@
           marker = '<span class="opt-marker" aria-hidden="true">✓</span>';
         } else if (i === userAns) {
           optClass += " is-wrong";
-          marker = '<span class="opt-marker" aria-hidden="true">✕</span>';
+          marker = '<span class="opt-marker" aria-hidden="true">×</span>';
         }
       }
       optionsHtml.push(
@@ -1201,7 +1393,7 @@
           optKeys[i] +
           "</span>" +
           "<span>" +
-          esc(q.options[i]) +
+          formatSubHtml(q.options[i]) +
           "</span>" +
           marker +
           "</button>"
@@ -1218,9 +1410,9 @@
         "<strong>" +
         (correct
           ? "✓ Jawabanmu Benar! "
-          : "✕ Kurang Tepat (Kunci: " + optKeys[q.correctIndex] + "). ") +
+          : "× Kurang Tepat (Kunci: " + optKeys[q.correctIndex] + "). ") +
         "</strong>" +
-        esc(q.explanation) +
+        formatSubHtml(q.explanation) +
         "</div>";
     } else {
       feedbackHtml =
@@ -1231,31 +1423,45 @@
 
     var isFirst = quizState.currentIdx === 0;
     var isLast = quizState.currentIdx === QUIZ_QUESTIONS.length - 1;
+    var rightNavHtml = "";
+    if (isLast) {
+      rightNavHtml =
+        '<button type="button" class="btn btn-success" data-quiz-action="summary">Lihat Skor Akhir</button>';
+    } else if (stats.answered === stats.total) {
+      rightNavHtml =
+        '<div style="display:flex; flex-wrap:wrap; gap:8px;">' +
+        '<button type="button" class="btn btn-success" data-quiz-action="summary">Lihat Skor Akhir</button>' +
+        '<button type="button" class="btn btn-primary" data-quiz-action="next">Soal Berikutnya →</button>' +
+        "</div>";
+    } else {
+      rightNavHtml =
+        '<button type="button" class="btn btn-primary" data-quiz-action="next">Soal Berikutnya →</button>';
+    }
 
     panel.innerHTML = [
       topbarHtml,
-      '<article class="quiz-card">',
+      '<article class="quiz-card" aria-labelledby="quiz-card-heading">',
       '  <div class="quiz-card-meta">',
-      '    <span style="font-weight:800; color:var(--primary-dark); font-size:0.9rem;">Soal ' +
+      '    <span id="quiz-card-heading" style="font-weight:800; color:var(--primary-dark); font-size:0.9rem;">Soal ' +
         (quizState.currentIdx + 1) +
         " dari " +
         QUIZ_QUESTIONS.length +
         "</span>",
       '    <span class="quiz-topic-tag">' + esc(q.topic) + "</span>",
       "  </div>",
-      '  <p class="quiz-stem">' + esc(q.stem) + "</p>",
+      '  <p class="quiz-stem">' + formatSubHtml(q.stem) + "</p>",
       '  <div class="quiz-options-grid">' + optionsHtml.join("\n") + "</div>",
       feedbackHtml,
       '  <div class="quiz-nav-row">',
       '    <button type="button" class="btn btn-secondary" data-quiz-action="prev"' +
         (isFirst ? " disabled" : "") +
         ">← Soal Sebelumnya</button>",
-      isLast || stats.answered === stats.total
-        ? '<button type="button" class="btn btn-success" data-quiz-action="summary">Lihat Skor Akhir</button>'
-        : '<button type="button" class="btn btn-primary" data-quiz-action="next">Soal Berikutnya →</button>',
+      rightNavHtml,
       "  </div>",
       "</article>"
     ].join("\n");
+
+    restoreFocusDescriptor(panel, prevFocus);
   }
 
   /* -------------------------------------------------------------------
@@ -1264,7 +1470,7 @@
   function bindEvents() {
     var lkpdPanel = document.getElementById("panel-lkpd");
     if (lkpdPanel) {
-      lkpdPanel.addEventListener("input", function (event) {
+      function handleLkpdFieldUpdate(event) {
         var el = event.target;
         if (!el) return;
         if (el.id === "lkpd-student-input") {
@@ -1281,19 +1487,35 @@
             saveMeta();
             syncPreviewTextarea();
           }
+        } else if (el.id && hasOwn(MANUAL_FIELD_MAP, el.id)) {
+          manualDraft[MANUAL_FIELD_MAP[el.id]] =
+            el.id === "man-topo"
+              ? normalizeTopology(el.value)
+              : String(el.value || "");
+        }
+      }
+
+      lkpdPanel.addEventListener("input", handleLkpdFieldUpdate);
+      lkpdPanel.addEventListener("change", handleLkpdFieldUpdate);
+
+      lkpdPanel.addEventListener("keydown", function (event) {
+        if (event.key !== "Enter") return;
+        var el = event.target;
+        if (!el || !el.tagName || el.tagName.toLowerCase() !== "input") return;
+        if (el.id && hasOwn(MANUAL_FIELD_MAP, el.id)) {
+          event.preventDefault();
+          handleManualSubmit();
         }
       });
 
       lkpdPanel.addEventListener("click", function (event) {
-        if (!event.target || typeof event.target.closest !== "function") return;
-
-        var delBtn = event.target.closest("[data-lkpd-del]");
+        var delBtn = findClosest(event.target, "[data-lkpd-del]");
         if (delBtn && !delBtn.disabled) {
           removeRecordById(delBtn.getAttribute("data-lkpd-del"));
           return;
         }
 
-        var actionBtn = event.target.closest("[data-lkpd-action]");
+        var actionBtn = findClosest(event.target, "[data-lkpd-action]");
         if (!actionBtn || actionBtn.disabled) return;
         var act = actionBtn.getAttribute("data-lkpd-action");
 
@@ -1307,13 +1529,15 @@
             notify("Data simulasi belum siap. Buka layar Simulasi terlebih dahulu.", 2400);
           }
         } else if (act === "toggle-manual") {
+          if (manualFormOpen) syncManualDraftFromDom();
           manualFormOpen = !manualFormOpen;
           playSfx("click");
-          renderLkpdPanel();
+          renderLkpdPanel(manualFormOpen ? "#man-v" : '[data-lkpd-action="toggle-manual"]');
         } else if (act === "manual-cancel") {
           manualFormOpen = false;
+          manualDraft = createEmptyManualDraft();
           playSfx("click");
-          renderLkpdPanel();
+          renderLkpdPanel('[data-lkpd-action="toggle-manual"]');
         } else if (act === "manual-save") {
           handleManualSubmit();
         } else if (act === "clear-all") {
@@ -1333,7 +1557,7 @@
               onConfirm: function () {
                 records = [];
                 saveRecords();
-                renderLkpdPanel();
+                renderLkpdPanel('[data-lkpd-action="grab-sim"]');
                 playSfx("reset");
                 notify(
                   "Seluruh baris pengamatan LKPD telah dikosongkan.",
@@ -1357,7 +1581,7 @@
         } else if (act === "close-preview") {
           copyFallbackOpen = false;
           playSfx("click");
-          renderLkpdPanel();
+          renderLkpdPanel('[data-lkpd-action="toggle-preview"]');
         } else if (act === "download-txt") {
           var okTxt = triggerDownload(
             "LKPD-Rangkaian-Seri-Paralel.txt",
@@ -1401,9 +1625,7 @@
     var evalPanel = document.getElementById("panel-evaluasi");
     if (evalPanel) {
       evalPanel.addEventListener("click", function (event) {
-        if (!event.target || typeof event.target.closest !== "function") return;
-
-        var jumpBtn = event.target.closest("[data-quiz-jump]");
+        var jumpBtn = findClosest(event.target, "[data-quiz-jump]");
         if (jumpBtn && !jumpBtn.disabled) {
           var targetIdx = parseInt(jumpBtn.getAttribute("data-quiz-jump"), 10);
           if (
@@ -1415,17 +1637,20 @@
             quizState.showSummary = false;
             saveQuiz();
             playSfx("click");
-            renderEvaluasiPanel();
+            renderEvaluasiPanel('[data-quiz-jump="' + targetIdx + '"]');
           }
           return;
         }
 
-        var ansBtn = event.target.closest("[data-quiz-answer]");
+        var ansBtn = findClosest(event.target, "[data-quiz-answer]");
         if (ansBtn && !ansBtn.disabled) {
           var q = QUIZ_QUESTIONS[quizState.currentIdx];
           if (hasOwn(quizState.answers, q.id)) return;
           var chosen = parseInt(ansBtn.getAttribute("data-quiz-answer"), 10);
           if (isNaN(chosen) || chosen < 0 || chosen >= q.options.length) return;
+
+          var hadKeyboardFocus =
+            document.activeElement && evalPanel.contains(document.activeElement);
 
           quizState.answers[q.id] = chosen;
           saveQuiz();
@@ -1437,11 +1662,19 @@
           } else {
             playSfx("wrong");
           }
-          renderEvaluasiPanel();
+
+          var isLastQ = quizState.currentIdx === QUIZ_QUESTIONS.length - 1;
+          var nextFocus = null;
+          if (hadKeyboardFocus) {
+            nextFocus = isLastQ
+              ? '[data-quiz-action="summary"]'
+              : '[data-quiz-action="next"]';
+          }
+          renderEvaluasiPanel(nextFocus);
           return;
         }
 
-        var actBtn = event.target.closest("[data-quiz-action]");
+        var actBtn = findClosest(event.target, "[data-quiz-action]");
         if (!actBtn || actBtn.disabled) return;
         var act = actBtn.getAttribute("data-quiz-action");
 
@@ -1449,7 +1682,11 @@
           quizState.currentIdx -= 1;
           saveQuiz();
           playSfx("click");
-          renderEvaluasiPanel();
+          renderEvaluasiPanel(
+            quizState.currentIdx === 0
+              ? '[data-quiz-jump="0"]'
+              : '[data-quiz-action="prev"]'
+          );
         } else if (
           act === "next" &&
           quizState.currentIdx < QUIZ_QUESTIONS.length - 1
@@ -1457,13 +1694,17 @@
           quizState.currentIdx += 1;
           saveQuiz();
           playSfx("click");
-          renderEvaluasiPanel();
+          renderEvaluasiPanel(
+            quizState.currentIdx === QUIZ_QUESTIONS.length - 1
+              ? '[data-quiz-action="summary"]'
+              : '[data-quiz-action="next"]'
+          );
         } else if (act === "summary") {
           quizState.showSummary = true;
           saveQuiz();
           var endStats = buildQuizScore();
           playSfx(endStats.answered === endStats.total ? "complete" : "click");
-          renderEvaluasiPanel();
+          renderEvaluasiPanel('[data-quiz-jump="0"]');
         } else if (act === "reset") {
           if (
             window.LabApp &&
@@ -1480,7 +1721,7 @@
                 quizState.answers = {};
                 quizState.showSummary = false;
                 saveQuiz();
-                renderEvaluasiPanel();
+                renderEvaluasiPanel('[data-quiz-jump="0"]');
                 playSfx("reset");
                 notify("Kuis direset. Selamat mencoba kembali!", 2000);
               }
