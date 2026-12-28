@@ -1,7 +1,7 @@
 /* =====================================================================
    Lab Maya: Rangkaian Listrik Seri dan Paralel
-   Modul Utama SPA (app.js) — Navigasi, State, Cover, Panduan & Kreator
-   + Modul Terintegrasi: Paginasi Zero-Scroll Halaman Teori (LabTheoryPager)
+   Modul Utama SPA (app.js) — Scaler 16:9 IFP, Navigasi, State,
+   Cover, Panduan, Kreator & Paginasi Zero-Scroll (Teori, Prosedur, Kreator)
    100% Offline, Aman Iframe Sandbox, ES5 Murni (Chrome 64+ / Safari 12+)
    ===================================================================== */
 
@@ -29,6 +29,7 @@
     },
     audioMuted: false,
     stepChangeListeners: [],
+    tabChangeListeners: [],
     observationCount: 0
   };
 
@@ -36,6 +37,9 @@
   var confirmCallback = null;
   var lastFocusedBeforeModal = null;
   var lastErrorToastAt = 0;
+  var lastStageViewportW = 0;
+  var lastStageViewportH = 0;
+  var stageResizeTimer = null;
 
   /* -------------------------------------------------------------------
      UTILITAS KEAMANAN & PENYIMPANAN (Aman di Iframe Sandbox)
@@ -100,6 +104,208 @@
   }
 
   /* -------------------------------------------------------------------
+     SCALER PANGGUNG 16:9 FLUID (IFP HD / FHD 1080p / 4K / Potret)
+     Menjaga rasio tepat 16:9 di Chrome 64+ / Firefox 67+ / Safari 12+
+     tanpa menimpa penskalaan rem di css/style.css.
+     ------------------------------------------------------------------- */
+  function isEditableFocused() {
+    var active = document.activeElement;
+    if (!active || !active.tagName) return false;
+    var tag = active.tagName.toLowerCase();
+    return (
+      tag === "input" ||
+      tag === "textarea" ||
+      tag === "select" ||
+      Boolean(active.isContentEditable)
+    );
+  }
+
+  function resetWindowScrollSafe() {
+    try {
+      if (typeof window.scrollTo === "function") {
+        window.scrollTo(0, 0);
+      }
+    } catch (err) {
+      /* Abaikan jika dibatasi sandbox */
+    }
+    try {
+      if (document.documentElement) document.documentElement.scrollTop = 0;
+      if (document.body) document.body.scrollTop = 0;
+    } catch (err) {
+      /* Tidak kritis */
+    }
+  }
+
+  function fitStage16x9(forceUpdate) {
+    var stage = document.getElementById("lab-stage");
+    if (!stage) return;
+
+    var vw = document.documentElement.clientWidth || window.innerWidth || 1280;
+    var vh = document.documentElement.clientHeight || window.innerHeight || 720;
+
+    /* Cegah penyusutan panggung saat keyboard virtual muncul di IFP Android/iPad */
+    if (
+      !forceUpdate &&
+      isEditableFocused() &&
+      lastStageViewportW > 0 &&
+      lastStageViewportH > 0 &&
+      Math.abs(vw - lastStageViewportW) < 40 &&
+      vh < lastStageViewportH * 0.82
+    ) {
+      return;
+    }
+
+    lastStageViewportW = vw;
+    lastStageViewportH = vh;
+
+    var isCompact = vw <= 820 || (vw <= 900 && vh > vw);
+    if (isCompact) {
+      stage.classList.add("is-compact-portrait");
+      stage.style.width = vw + "px";
+      stage.style.height = vh + "px";
+      return;
+    }
+
+    stage.classList.remove("is-compact-portrait");
+    var targetRatio = 16 / 9;
+    var stageW = vw;
+    var stageH = stageW / targetRatio;
+
+    if (stageH > vh) {
+      stageH = vh;
+      stageW = stageH * targetRatio;
+    }
+
+    stage.style.width = Math.floor(stageW) + "px";
+    stage.style.height = Math.floor(stageH) + "px";
+  }
+
+  function bindViewportScaler() {
+    window.addEventListener("resize", function () {
+      if (stageResizeTimer) window.clearTimeout(stageResizeTimer);
+      stageResizeTimer = window.setTimeout(function () {
+        fitStage16x9(false);
+      }, 60);
+    });
+
+    window.addEventListener("orientationchange", function () {
+      fitStage16x9(true);
+      window.setTimeout(function () {
+        fitStage16x9(true);
+        resetWindowScrollSafe();
+      }, 160);
+    });
+
+    document.addEventListener("focusout", function () {
+      window.setTimeout(function () {
+        if (!isEditableFocused()) {
+          fitStage16x9(true);
+          resetWindowScrollSafe();
+        }
+      }, 180);
+    });
+  }
+
+  /* -------------------------------------------------------------------
+     KONTROL LAYAR PENUH OPSIONAL (Aktif bila #btn-fullscreen-toggle ada)
+     ------------------------------------------------------------------- */
+  function isFullscreenSupported() {
+    var root = document.documentElement;
+    if (!root) return false;
+    var enabled =
+      document.fullscreenEnabled ||
+      document.webkitFullscreenEnabled ||
+      document.mozFullScreenEnabled ||
+      document.msFullscreenEnabled;
+    if (enabled === false) return false;
+    return Boolean(
+      root.requestFullscreen ||
+        root.webkitRequestFullscreen ||
+        root.mozRequestFullScreen ||
+        root.msRequestFullscreen
+    );
+  }
+
+  function getFullscreenElement() {
+    return (
+      document.fullscreenElement ||
+      document.webkitFullscreenElement ||
+      document.mozFullScreenElement ||
+      document.msFullscreenElement ||
+      null
+    );
+  }
+
+  function bindFullscreenToggle() {
+    var btn = document.getElementById("btn-fullscreen-toggle");
+    if (!btn) return;
+
+    if (!isFullscreenSupported()) {
+      btn.hidden = true;
+      return;
+    }
+
+    function syncLabel() {
+      var active = Boolean(getFullscreenElement());
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      btn.setAttribute(
+        "aria-label",
+        active ? "Keluar dari layar penuh" : "Buka layar penuh"
+      );
+      var textEl = btn.querySelector(".fullscreen-status-text");
+      if (textEl) {
+        textEl.textContent = active ? "Keluar" : "Layar Penuh";
+      }
+    }
+
+    btn.addEventListener("click", function () {
+      playSfx("click");
+      try {
+        if (getFullscreenElement()) {
+          var exitFn =
+            document.exitFullscreen ||
+            document.webkitExitFullscreen ||
+            document.mozCancelFullScreen ||
+            document.msExitFullscreen;
+          if (exitFn) {
+            var exitRes = exitFn.call(document);
+            if (exitRes && typeof exitRes.catch === "function") {
+              exitRes.catch(function () {});
+            }
+          }
+        } else {
+          var target = document.getElementById("lab-stage") || document.documentElement;
+          var reqFn =
+            target.requestFullscreen ||
+            target.webkitRequestFullscreen ||
+            target.mozRequestFullScreen ||
+            target.msRequestFullscreen;
+          if (reqFn) {
+            var reqRes = reqFn.call(target);
+            if (reqRes && typeof reqRes.catch === "function") {
+              reqRes.catch(function () {
+                showToast("Mode layar penuh dibatasi oleh peramban/iframe.", 2400);
+              });
+            }
+          }
+        }
+      } catch (err) {
+        showToast("Mode layar penuh tidak tersedia pada perangkat ini.", 2400);
+      }
+    });
+
+    document.addEventListener("fullscreenchange", function () {
+      syncLabel();
+      fitStage16x9(true);
+    });
+    document.addEventListener("webkitfullscreenchange", function () {
+      syncLabel();
+      fitStage16x9(true);
+    });
+    syncLabel();
+  }
+
+  /* -------------------------------------------------------------------
      KONTROL NOTIFIKASI TOAST & MODAL KONFIRMASI INLINE
      ------------------------------------------------------------------- */
   function showToast(message, durationMs) {
@@ -129,7 +335,9 @@
 
     if (
       lastFocusedBeforeModal &&
-      typeof lastFocusedBeforeModal.focus === "function"
+      typeof lastFocusedBeforeModal.focus === "function" &&
+      document.body &&
+      document.body.contains(lastFocusedBeforeModal)
     ) {
       try {
         lastFocusedBeforeModal.focus();
@@ -149,7 +357,10 @@
     var cancelBtn = document.getElementById("btn-confirm-cancel");
     if (!modal || !titleEl || !msgEl || !okBtn || !cancelBtn) return;
 
-    lastFocusedBeforeModal = document.activeElement;
+    if (modal.hidden) {
+      lastFocusedBeforeModal = document.activeElement;
+    }
+
     titleEl.textContent = opts.title || "Konfirmasi Tindakan";
     msgEl.textContent = opts.message || "Apakah kamu yakin ingin melanjutkan?";
     okBtn.textContent = opts.confirmText || "Ya, Lanjutkan";
@@ -210,14 +421,25 @@
 
       /* Focus trap agar Tab / Shift+Tab tetap di dalam dialog modal */
       if (event.key === "Tab") {
-        var focusables = [cancelBtn, okBtn];
+        var candidates = [cancelBtn, okBtn];
+        var focusables = [];
+        var i;
+        for (i = 0; i < candidates.length; i++) {
+          if (candidates[i] && !candidates[i].disabled && !candidates[i].hidden) {
+            focusables.push(candidates[i]);
+          }
+        }
+        if (!focusables.length) return;
         var activeIdx = focusables.indexOf(document.activeElement);
         if (event.shiftKey && (activeIdx === 0 || activeIdx === -1)) {
           event.preventDefault();
-          okBtn.focus();
-        } else if (!event.shiftKey && (activeIdx === 1 || activeIdx === -1)) {
+          focusables[focusables.length - 1].focus();
+        } else if (
+          !event.shiftKey &&
+          (activeIdx === focusables.length - 1 || activeIdx === -1)
+        ) {
           event.preventDefault();
-          cancelBtn.focus();
+          focusables[0].focus();
         }
       }
     });
@@ -354,6 +576,7 @@
       stageBody.scrollTop = 0;
       stageBody.scrollLeft = 0;
     }
+    resetWindowScrollSafe();
 
     if (!opts.silent) {
       playSfx("click");
@@ -372,7 +595,13 @@
     document.addEventListener("click", function (event) {
       if (!event.target || typeof event.target.closest !== "function") return;
       var targetBtn = event.target.closest("[data-nav-target]");
-      if (!targetBtn || targetBtn.disabled) return;
+      if (
+        !targetBtn ||
+        targetBtn.disabled ||
+        targetBtn.getAttribute("aria-disabled") === "true"
+      ) {
+        return;
+      }
       var targetStep = targetBtn.getAttribute("data-nav-target");
       if (targetStep) {
         goToStep(targetStep);
@@ -400,7 +629,7 @@
   }
 
   /* -------------------------------------------------------------------
-     TAB MANAGEMENT (Aksesibel Keyboard & Sentuh, Menyimpan Tab Terakhir)
+     TAB MANAGEMENT (Roving Tabindex, Keyboard & Sentuh, Simpan Tab Aktif)
      ------------------------------------------------------------------- */
   function setActiveTab(group, tabName, opts) {
     var safeGroup = sanitizeSelectorToken(group);
@@ -418,6 +647,7 @@
       var isActive = tabButtons[i].getAttribute("data-tab") === safeTab;
       tabButtons[i].classList.toggle("is-active", isActive);
       tabButtons[i].setAttribute("aria-selected", isActive ? "true" : "false");
+      tabButtons[i].setAttribute("tabindex", isActive ? "0" : "-1");
     }
 
     var panels = document.querySelectorAll(
@@ -431,13 +661,27 @@
     if (!options.silent) {
       playSfx("click");
     }
+
+    for (i = 0; i < state.tabChangeListeners.length; i++) {
+      try {
+        state.tabChangeListeners[i](safeGroup, safeTab);
+      } catch (err) {
+        /* Pastikan error modul lain tidak memutus perpindahan tab */
+      }
+    }
   }
 
   function bindTabEvents() {
     document.addEventListener("click", function (event) {
       if (!event.target || typeof event.target.closest !== "function") return;
       var btn = event.target.closest("[data-tab-group][data-tab]");
-      if (!btn || btn.disabled) return;
+      if (
+        !btn ||
+        btn.disabled ||
+        btn.getAttribute("aria-disabled") === "true"
+      ) {
+        return;
+      }
       var group = btn.getAttribute("data-tab-group");
       var tabName = btn.getAttribute("data-tab");
       setActiveTab(group, tabName);
@@ -491,6 +735,51 @@
   }
 
   /* -------------------------------------------------------------------
+     AUDIT ZERO-SCROLL (Tahap 3E / QA di Semua Layar & Sub-Halaman)
+     ------------------------------------------------------------------- */
+  function auditNoOverflow() {
+    var issues = [];
+    var selectors = [
+      ".stage-body",
+      ".screen",
+      ".tab-panel",
+      ".theory-pager",
+      ".theory-pager-stage",
+      ".theory-subpage",
+      ".theory-subpage-body",
+      ".lkpd-table-wrap",
+      ".sim-board-col",
+      ".sim-control-col",
+      "#sim-controls-slot",
+      "#kreator-content-slot",
+      ".creator-layout",
+      ".proc-layout"
+    ].join(", ");
+
+    var targets = document.querySelectorAll(selectors);
+    var i;
+    for (i = 0; i < targets.length; i++) {
+      var el = targets[i];
+      if (!el || el.hidden || el.offsetParent === null) continue;
+      if (
+        el.scrollHeight > el.clientHeight + 2 ||
+        el.scrollWidth > el.clientWidth + 2
+      ) {
+        issues.push({
+          el:
+            el.id ||
+            el.getAttribute("data-screen") ||
+            el.getAttribute("data-tab-panel") ||
+            el.className,
+          overflowY: el.scrollHeight - el.clientHeight,
+          overflowX: el.scrollWidth - el.clientWidth
+        });
+      }
+    }
+    return issues;
+  }
+
+  /* -------------------------------------------------------------------
      RENDER LAYAR 1: LAMAN MUKA / COVER
      ------------------------------------------------------------------- */
   function renderCoverVisual() {
@@ -498,7 +787,7 @@
     if (!slot) return;
 
     slot.innerHTML = [
-      '<svg class="cover-svg" viewBox="0 0 540 390" role="img" aria-label="Perbandingan visual rangkaian seri dan paralel dengan nyala lampu">',
+      '<svg class="cover-svg" viewBox="0 0 540 390" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Perbandingan visual rangkaian seri dan paralel dengan nyala lampu">',
       '  <defs>',
       '    <pattern id="cover-grid" width="24" height="24" patternUnits="userSpaceOnUse">',
       '      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(148,163,184,0.14)" stroke-width="1"/>',
@@ -549,9 +838,10 @@
       '  <line x1="200" y1="260" x2="200" y2="348" stroke="#475569" stroke-width="5"/>',
       '  <line x1="310" y1="260" x2="310" y2="348" stroke="#475569" stroke-width="5"/>',
       '  <line x1="420" y1="260" x2="420" y2="348" stroke="#475569" stroke-width="5"/>',
-      '  <path class="flow-dash-fast" d="M 76 296 L 76 260 L 420 260 L 420 348 L 76 348 L 76 314" fill="none" stroke="#34d399" stroke-width="3" stroke-linejoin="round"/>',
+      '  <path class="flow-dash-fast" d="M 76 296 L 76 260 L 420 260 M 420 348 L 76 348 L 76 314" fill="none" stroke="#34d399" stroke-width="3" stroke-linejoin="round"/>',
       '  <line class="flow-dash" x1="200" y1="260" x2="200" y2="348" stroke="#34d399" stroke-width="3"/>',
       '  <line class="flow-dash" x1="310" y1="260" x2="310" y2="348" stroke="#34d399" stroke-width="3"/>',
+      '  <line class="flow-dash" x1="420" y1="260" x2="420" y2="348" stroke="#34d399" stroke-width="3"/>',
       '  <circle cx="200" cy="260" r="5" fill="#6ee7b7"/>',
       '  <circle cx="310" cy="260" r="5" fill="#6ee7b7"/>',
       '  <circle cx="200" cy="348" r="5" fill="#6ee7b7"/>',
@@ -844,9 +1134,19 @@
     safeSave: safeSave,
     safeLoad: safeLoad,
     updateLkpdBadge: updateLkpdBadge,
+    fitStage16x9: function () {
+      fitStage16x9(true);
+    },
+    isFullscreenSupported: isFullscreenSupported,
+    auditNoOverflow: auditNoOverflow,
     onStepChange: function (listener) {
       if (typeof listener === "function") {
         state.stepChangeListeners.push(listener);
+      }
+    },
+    onTabChange: function (listener) {
+      if (typeof listener === "function") {
+        state.tabChangeListeners.push(listener);
       }
     }
   };
@@ -856,6 +1156,10 @@
      ------------------------------------------------------------------- */
   function init() {
     bindGlobalErrorHandler();
+
+    fitStage16x9(true);
+    bindViewportScaler();
+    bindFullscreenToggle();
 
     renderCoverVisual();
     renderPanduanPanels();
@@ -1125,10 +1429,22 @@
   function extractCardTitle(cardEl, fallbackTitle) {
     if (!cardEl) return fallbackTitle;
     var h = cardEl.querySelector("h3, h4");
-    if (h && h.textContent) {
-      return h.textContent.replace(/\s+/g, " ").trim();
+    if (!h) return fallbackTitle;
+    var text = "";
+    var i;
+    for (i = 0; i < h.childNodes.length; i++) {
+      var child = h.childNodes[i];
+      if (
+        child.nodeType === 1 &&
+        child.classList &&
+        child.classList.contains("theory-tag")
+      ) {
+        continue;
+      }
+      text += child.textContent || "";
     }
-    return fallbackTitle;
+    text = text.replace(/\s+/g, " ").trim();
+    return text || fallbackTitle;
   }
 
   function containsAny(container, targets) {
@@ -1280,8 +1596,13 @@
     if (!pages.length) return;
 
     totalPages = pages.length;
-    if (currentPage < 0) currentPage = 0;
-    if (currentPage > totalPages - 1) currentPage = totalPages - 1;
+    var clamped = currentPage;
+    if (clamped < 0) clamped = 0;
+    if (clamped > totalPages - 1) clamped = totalPages - 1;
+    if (clamped !== currentPage) {
+      currentPage = clamped;
+      savePageIndex(currentPage);
+    }
 
     var i;
     for (i = 0; i < pages.length; i++) {
@@ -1700,6 +2021,730 @@
   function init() {
     currentPage = loadPageIndex();
     initOrRefresh(true);
+    bindEvents();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();
+
+/* =====================================================================
+   MODUL TERINTEGRASI: Paginasi Zero-Scroll Prosedur (LabProsedurPager)
+   - Lanskap / IFP (> 960px): 2 halaman (1. Alat & Variabel | 2. Langkah)
+   - Layar sempit (<= 960px): 4 halaman (Alat 1-3, 4-6, Langkah 1-3, 4-6)
+   - Memakai ulang komponen CSS .theory-pager agar seragam & ringan
+   ===================================================================== */
+
+(function () {
+  "use strict";
+
+  var STORAGE_KEY_PAGE = "lab_maya_sp_prosedur_page_v1";
+  var currentPage = 0;
+  var totalPages = 0;
+  var currentMode = ""; /* "landscape" | "narrow" */
+  var orig = null;
+  var resizeTimer = null;
+
+  function toArray(list) {
+    var arr = [];
+    if (!list) return arr;
+    var i;
+    for (i = 0; i < list.length; i++) {
+      arr.push(list[i]);
+    }
+    return arr;
+  }
+
+  function clearEl(el) {
+    while (el && el.firstChild) {
+      el.removeChild(el.firstChild);
+    }
+  }
+
+  function isNarrowMode() {
+    var vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+    return vw <= 960;
+  }
+
+  function isPanelVisible(panel) {
+    return Boolean(panel && !panel.hidden && panel.offsetParent !== null);
+  }
+
+  function playClickSfx() {
+    if (window.LabApp && typeof window.LabApp.playSfx === "function") {
+      window.LabApp.playSfx("click");
+    }
+  }
+
+  function savePageIndex(idx) {
+    if (window.LabApp && typeof window.LabApp.safeSave === "function") {
+      window.LabApp.safeSave(STORAGE_KEY_PAGE, idx);
+    }
+  }
+
+  function loadPageIndex() {
+    if (window.LabApp && typeof window.LabApp.safeLoad === "function") {
+      var saved = window.LabApp.safeLoad(STORAGE_KEY_PAGE, 0);
+      var parsed = parseInt(saved, 10);
+      return !isNaN(parsed) && parsed >= 0 ? parsed : 0;
+    }
+    return 0;
+  }
+
+  function buildSubpage(title, contentNode, idx) {
+    var section = document.createElement("section");
+    section.className = "theory-subpage";
+    section.setAttribute("data-proc-subpage", String(idx));
+
+    var h = document.createElement("h3");
+    h.className = "theory-subpage-title";
+    h.setAttribute("tabindex", "-1");
+    h.textContent = title;
+    section.appendChild(h);
+
+    var body = document.createElement("div");
+    body.className = "theory-subpage-body is-proc-body";
+    body.appendChild(contentNode);
+    section.appendChild(body);
+    return section;
+  }
+
+  function buildNavBar(labels) {
+    var nav = document.createElement("nav");
+    nav.className = "theory-subpage-nav";
+    nav.setAttribute("aria-label", "Navigasi halaman prosedur");
+
+    var prevBtn = document.createElement("button");
+    prevBtn.type = "button";
+    prevBtn.className = "btn btn-secondary theory-nav-btn";
+    prevBtn.setAttribute("data-proc-prev", "1");
+    prevBtn.setAttribute("aria-label", "Halaman prosedur sebelumnya");
+    prevBtn.innerHTML =
+      '<span class="theory-nav-label-full">← Halaman Sebelumnya</span>' +
+      '<span class="theory-nav-label-short">← Sebelum</span>';
+
+    var center = document.createElement("div");
+    center.className = "theory-nav-center";
+
+    var dotsWrap = document.createElement("div");
+    dotsWrap.className = "theory-page-dots";
+    dotsWrap.setAttribute("role", "group");
+    dotsWrap.setAttribute("aria-label", "Pilih halaman prosedur");
+
+    var i;
+    for (i = 0; i < labels.length; i++) {
+      var dot = document.createElement("button");
+      dot.type = "button";
+      dot.className = "theory-page-dot";
+      dot.setAttribute("data-proc-jump", String(i));
+      dot.setAttribute(
+        "aria-label",
+        "Buka halaman " + (i + 1) + ": " + labels[i].longLabel
+      );
+      dot.textContent = labels[i].shortLabel;
+      dotsWrap.appendChild(dot);
+    }
+
+    var indicator = document.createElement("span");
+    indicator.className = "theory-page-indicator";
+    indicator.setAttribute("data-proc-indicator", "1");
+    indicator.setAttribute("aria-live", "polite");
+
+    center.appendChild(dotsWrap);
+    center.appendChild(indicator);
+
+    var nextBtn = document.createElement("button");
+    nextBtn.type = "button";
+    nextBtn.className = "btn btn-primary theory-nav-btn";
+    nextBtn.setAttribute("data-proc-next", "1");
+    nextBtn.setAttribute("aria-label", "Halaman prosedur selanjutnya");
+    nextBtn.innerHTML =
+      '<span class="theory-nav-label-full">Halaman Selanjutnya →</span>' +
+      '<span class="theory-nav-label-short">Lanjut →</span>';
+
+    nav.appendChild(prevBtn);
+    nav.appendChild(center);
+    nav.appendChild(nextBtn);
+    return nav;
+  }
+
+  function updateUI(panel, moveFocus) {
+    var pages = panel.querySelectorAll("[data-proc-subpage]");
+    if (!pages.length) return;
+
+    totalPages = pages.length;
+    var clamped = currentPage;
+    if (clamped < 0) clamped = 0;
+    if (clamped > totalPages - 1) clamped = totalPages - 1;
+    if (clamped !== currentPage) {
+      currentPage = clamped;
+      savePageIndex(currentPage);
+    }
+
+    var i;
+    for (i = 0; i < pages.length; i++) {
+      pages[i].hidden = i !== currentPage;
+    }
+
+    var indicator = panel.querySelector("[data-proc-indicator]");
+    if (indicator) {
+      indicator.textContent =
+        "Halaman " + (currentPage + 1) + " dari " + totalPages;
+    }
+
+    var dots = panel.querySelectorAll("[data-proc-jump]");
+    for (i = 0; i < dots.length; i++) {
+      var active = i === currentPage;
+      dots[i].classList.toggle("is-active", active);
+      if (active) {
+        dots[i].setAttribute("aria-current", "page");
+      } else {
+        dots[i].removeAttribute("aria-current");
+      }
+    }
+
+    var prevBtn = panel.querySelector("[data-proc-prev]");
+    var nextBtn = panel.querySelector("[data-proc-next]");
+    if (prevBtn) prevBtn.disabled = currentPage === 0;
+    if (nextBtn) nextBtn.disabled = currentPage === totalPages - 1;
+
+    if (moveFocus) {
+      var titleEl = pages[currentPage].querySelector(".theory-subpage-title");
+      if (titleEl && typeof titleEl.focus === "function") {
+        try {
+          titleEl.focus();
+        } catch (err) {
+          /* Tidak kritis */
+        }
+      }
+    }
+  }
+
+  function extractOriginal(panel) {
+    var layout = panel.querySelector(".proc-layout");
+    if (!layout) return null;
+    var sections = layout.querySelectorAll("section.card");
+    if (sections.length < 2) return null;
+
+    var toolsCard = sections[0];
+    var stepsCard = sections[1];
+    var toolsHeading = toolsCard.querySelector("h3");
+    var toolGrid = toolsCard.querySelector(".tool-grid");
+    var tipBox = toolsCard.querySelector(".formula-box");
+    var stepsHeading = stepsCard.querySelector("h3");
+    var stepsList = stepsCard.querySelector(".proc-steps");
+
+    if (!toolGrid || !stepsList) return null;
+
+    return {
+      toolsCard: toolsCard,
+      stepsCard: stepsCard,
+      toolsHeading: toolsHeading,
+      toolGrid: toolGrid,
+      toolCards: toArray(toolGrid.querySelectorAll(".tool-card")),
+      tipBox: tipBox,
+      stepsHeading: stepsHeading,
+      stepsList: stepsList,
+      stepItems: toArray(stepsList.querySelectorAll(".proc-step-item"))
+    };
+  }
+
+  function buildCardChunk(label, listClass, items, extraNode) {
+    var card = document.createElement("section");
+    card.className = "card";
+    card.setAttribute("aria-label", label);
+
+    var wrap = document.createElement(listClass === "proc-steps" ? "ol" : "div");
+    wrap.className = listClass;
+    var i;
+    for (i = 0; i < items.length; i++) {
+      wrap.appendChild(items[i]);
+    }
+    card.appendChild(wrap);
+    if (extraNode) {
+      card.appendChild(extraNode);
+    }
+    return card;
+  }
+
+  function buildPager(panel, mode) {
+    var pager = document.createElement("div");
+    pager.className = "theory-pager";
+    pager.setAttribute("data-proc-pager", "1");
+
+    var stage = document.createElement("div");
+    stage.className = "theory-pager-stage";
+
+    var labels = [];
+    var i;
+
+    if (mode === "narrow") {
+      stage.appendChild(
+        buildSubpage(
+          "Bagian 1 · Pengenalan Alat (1–3)",
+          buildCardChunk(
+            "Pengenalan alat 1 sampai 3",
+            "tool-grid",
+            orig.toolCards.slice(0, 3),
+            null
+          ),
+          0
+        )
+      );
+      stage.appendChild(
+        buildSubpage(
+          "Bagian 2 · Pengenalan Alat (4–6)",
+          buildCardChunk(
+            "Pengenalan alat 4 sampai 6",
+            "tool-grid",
+            orig.toolCards.slice(3),
+            orig.tipBox
+          ),
+          1
+        )
+      );
+      stage.appendChild(
+        buildSubpage(
+          "Bagian 3 · Langkah Percobaan (1–3)",
+          buildCardChunk(
+            "Langkah percobaan 1 sampai 3",
+            "proc-steps",
+            orig.stepItems.slice(0, 3),
+            null
+          ),
+          2
+        )
+      );
+      stage.appendChild(
+        buildSubpage(
+          "Bagian 4 · Langkah Percobaan (4–6)",
+          buildCardChunk(
+            "Langkah percobaan 4 sampai 6",
+            "proc-steps",
+            orig.stepItems.slice(3),
+            null
+          ),
+          3
+        )
+      );
+      labels = [
+        { shortLabel: "1", longLabel: "Alat 1–3" },
+        { shortLabel: "2", longLabel: "Alat 4–6" },
+        { shortLabel: "3", longLabel: "Langkah 1–3" },
+        { shortLabel: "4", longLabel: "Langkah 4–6" }
+      ];
+    } else {
+      clearEl(orig.toolGrid);
+      for (i = 0; i < orig.toolCards.length; i++) {
+        orig.toolGrid.appendChild(orig.toolCards[i]);
+      }
+      clearEl(orig.toolsCard);
+      if (orig.toolsHeading) orig.toolsCard.appendChild(orig.toolsHeading);
+      orig.toolsCard.appendChild(orig.toolGrid);
+      if (orig.tipBox) orig.toolsCard.appendChild(orig.tipBox);
+
+      clearEl(orig.stepsList);
+      for (i = 0; i < orig.stepItems.length; i++) {
+        orig.stepsList.appendChild(orig.stepItems[i]);
+      }
+      clearEl(orig.stepsCard);
+      if (orig.stepsHeading) orig.stepsCard.appendChild(orig.stepsHeading);
+      orig.stepsCard.appendChild(orig.stepsList);
+
+      stage.appendChild(
+        buildSubpage("Bagian 1 · Pengenalan Alat & Variabel", orig.toolsCard, 0)
+      );
+      stage.appendChild(
+        buildSubpage("Bagian 2 · Langkah Percobaan Berurutan", orig.stepsCard, 1)
+      );
+      labels = [
+        { shortLabel: "1. Alat & Variabel", longLabel: "Alat & Variabel" },
+        { shortLabel: "2. Langkah Percobaan", longLabel: "Langkah Percobaan" }
+      ];
+    }
+
+    pager.appendChild(stage);
+    pager.appendChild(buildNavBar(labels));
+
+    clearEl(panel);
+    panel.classList.add("theory-is-paginated");
+    panel.appendChild(pager);
+    updateUI(panel, false);
+  }
+
+  function refresh(forceExtract) {
+    var panel = document.getElementById("panel-prosedur");
+    if (!panel) return;
+    if (forceExtract || !orig) {
+      var extracted = extractOriginal(panel);
+      if (extracted) orig = extracted;
+    }
+    if (!orig) return;
+
+    var desiredMode = isNarrowMode() ? "narrow" : "landscape";
+    var hasPager = Boolean(panel.querySelector('[data-proc-pager="1"]'));
+    if (desiredMode !== currentMode || !hasPager || forceExtract) {
+      currentMode = desiredMode;
+      buildPager(panel, desiredMode);
+    }
+  }
+
+  function goToPage(idx, moveFocus) {
+    var panel = document.getElementById("panel-prosedur");
+    if (!panel || idx < 0 || idx >= totalPages || idx === currentPage) return;
+    currentPage = idx;
+    savePageIndex(currentPage);
+    playClickSfx();
+    updateUI(panel, Boolean(moveFocus));
+  }
+
+  function bindEvents() {
+    document.addEventListener("click", function (event) {
+      if (!event.target || typeof event.target.closest !== "function") return;
+
+      var prevBtn = event.target.closest("[data-proc-prev]");
+      if (prevBtn && !prevBtn.disabled) {
+        goToPage(currentPage - 1, currentPage === 1);
+        return;
+      }
+      var nextBtn = event.target.closest("[data-proc-next]");
+      if (nextBtn && !nextBtn.disabled) {
+        goToPage(currentPage + 1, currentPage + 1 >= totalPages - 1);
+        return;
+      }
+      var jumpBtn = event.target.closest("[data-proc-jump]");
+      if (jumpBtn && !jumpBtn.disabled) {
+        var idx = parseInt(jumpBtn.getAttribute("data-proc-jump"), 10);
+        if (!isNaN(idx)) goToPage(idx, false);
+      }
+    });
+
+    document.addEventListener("keydown", function (event) {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      var key = event.key;
+      if (
+        key !== "ArrowLeft" &&
+        key !== "ArrowRight" &&
+        key !== "Home" &&
+        key !== "End"
+      ) {
+        return;
+      }
+      var panel = document.getElementById("panel-prosedur");
+      if (!isPanelVisible(panel) || totalPages <= 1) return;
+
+      var target = event.target;
+      if (target && panel.contains(target)) {
+        var tag = target.tagName ? target.tagName.toLowerCase() : "";
+        if (
+          tag === "input" ||
+          tag === "textarea" ||
+          tag === "select" ||
+          target.isContentEditable
+        ) {
+          return;
+        }
+        event.preventDefault();
+        if (key === "ArrowLeft") goToPage(currentPage - 1, true);
+        else if (key === "ArrowRight") goToPage(currentPage + 1, true);
+        else if (key === "Home") goToPage(0, true);
+        else if (key === "End") goToPage(totalPages - 1, true);
+      }
+    });
+
+    function onViewportResize() {
+      if (resizeTimer) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(function () {
+        refresh(false);
+      }, 120);
+    }
+
+    window.addEventListener("resize", onViewportResize);
+    window.addEventListener("orientationchange", onViewportResize);
+  }
+
+  window.LabProsedurPager = {
+    goToPage: function (idx) {
+      goToPage(idx, false);
+    },
+    refresh: function () {
+      refresh(true);
+    },
+    getState: function () {
+      return {
+        currentPage: currentPage,
+        totalPages: totalPages,
+        mode: currentMode
+      };
+    }
+  };
+
+  function init() {
+    currentPage = loadPageIndex();
+    refresh(true);
+    bindEvents();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();
+
+/* =====================================================================
+   MODUL TERINTEGRASI: Paginasi Responsif Kreator (LabKreatorPager)
+   - Lanskap / IFP (> 960px): 2 kolom berdampingan asli (tanpa paginasi)
+   - Layar sempit (<= 960px): 2 halaman (1. Profil | 2. Kredit & Kepatuhan)
+   ===================================================================== */
+
+(function () {
+  "use strict";
+
+  var STORAGE_KEY_PAGE = "lab_maya_sp_kreator_page_v1";
+  var currentPage = 0;
+  var totalPages = 2;
+  var currentMode = ""; /* "wide" | "narrow" */
+  var origLayout = null;
+  var origCards = [];
+  var resizeTimer = null;
+
+  function toArray(list) {
+    var arr = [];
+    if (!list) return arr;
+    var i;
+    for (i = 0; i < list.length; i++) {
+      arr.push(list[i]);
+    }
+    return arr;
+  }
+
+  function clearEl(el) {
+    while (el && el.firstChild) {
+      el.removeChild(el.firstChild);
+    }
+  }
+
+  function isNarrowMode() {
+    var vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+    return vw <= 960;
+  }
+
+  function playClickSfx() {
+    if (window.LabApp && typeof window.LabApp.playSfx === "function") {
+      window.LabApp.playSfx("click");
+    }
+  }
+
+  function savePageIndex(idx) {
+    if (window.LabApp && typeof window.LabApp.safeSave === "function") {
+      window.LabApp.safeSave(STORAGE_KEY_PAGE, idx);
+    }
+  }
+
+  function loadPageIndex() {
+    if (window.LabApp && typeof window.LabApp.safeLoad === "function") {
+      var saved = window.LabApp.safeLoad(STORAGE_KEY_PAGE, 0);
+      var parsed = parseInt(saved, 10);
+      return !isNaN(parsed) && parsed >= 0 ? parsed : 0;
+    }
+    return 0;
+  }
+
+  function updateUI(slot, moveFocus) {
+    var pages = slot.querySelectorAll("[data-kreator-subpage]");
+    if (!pages.length) return;
+    totalPages = pages.length;
+    if (currentPage < 0) currentPage = 0;
+    if (currentPage > totalPages - 1) currentPage = totalPages - 1;
+
+    var i;
+    for (i = 0; i < pages.length; i++) {
+      pages[i].hidden = i !== currentPage;
+    }
+
+    var indicator = slot.querySelector("[data-kreator-indicator]");
+    if (indicator) {
+      indicator.textContent =
+        "Halaman " + (currentPage + 1) + " dari " + totalPages;
+    }
+
+    var dots = slot.querySelectorAll("[data-kreator-jump]");
+    for (i = 0; i < dots.length; i++) {
+      var active = i === currentPage;
+      dots[i].classList.toggle("is-active", active);
+      if (active) {
+        dots[i].setAttribute("aria-current", "page");
+      } else {
+        dots[i].removeAttribute("aria-current");
+      }
+    }
+
+    var prevBtn = slot.querySelector("[data-kreator-prev]");
+    var nextBtn = slot.querySelector("[data-kreator-next]");
+    if (prevBtn) prevBtn.disabled = currentPage === 0;
+    if (nextBtn) nextBtn.disabled = currentPage === totalPages - 1;
+
+    if (moveFocus) {
+      var titleEl = pages[currentPage].querySelector(".theory-subpage-title");
+      if (titleEl && typeof titleEl.focus === "function") {
+        try {
+          titleEl.focus();
+        } catch (err) {
+          /* Tidak kritis */
+        }
+      }
+    }
+  }
+
+  function applyMode(slot, mode) {
+    var i;
+    if (mode === "wide") {
+      clearEl(origLayout);
+      for (i = 0; i < origCards.length; i++) {
+        origCards[i].style.flex = "";
+        origLayout.appendChild(origCards[i]);
+      }
+      clearEl(slot);
+      slot.appendChild(origLayout);
+      return;
+    }
+
+    var pager = document.createElement("div");
+    pager.className = "theory-pager";
+    pager.setAttribute("data-kreator-pager", "1");
+
+    var stage = document.createElement("div");
+    stage.className = "theory-pager-stage";
+
+    var titles = [
+      "Bagian 1 · Profil Kreator",
+      "Bagian 2 · Kredit Aset & Kepatuhan"
+    ];
+    for (i = 0; i < origCards.length; i++) {
+      origCards[i].style.flex = "1 1 auto";
+      var sec = document.createElement("section");
+      sec.className = "theory-subpage";
+      sec.setAttribute("data-kreator-subpage", String(i));
+
+      var h = document.createElement("h3");
+      h.className = "theory-subpage-title";
+      h.setAttribute("tabindex", "-1");
+      h.textContent = titles[i] || "Bagian " + (i + 1);
+      sec.appendChild(h);
+
+      var body = document.createElement("div");
+      body.className = "theory-subpage-body";
+      body.appendChild(origCards[i]);
+      sec.appendChild(body);
+      stage.appendChild(sec);
+    }
+
+    var nav = document.createElement("nav");
+    nav.className = "theory-subpage-nav";
+    nav.setAttribute("aria-label", "Navigasi halaman kreator");
+    nav.innerHTML =
+      '<button type="button" class="btn btn-secondary theory-nav-btn" data-kreator-prev="1" aria-label="Halaman kreator sebelumnya">' +
+      '<span class="theory-nav-label-full">← Halaman Sebelumnya</span>' +
+      '<span class="theory-nav-label-short">← Sebelum</span>' +
+      "</button>" +
+      '<div class="theory-nav-center">' +
+      '<div class="theory-page-dots" role="group" aria-label="Pilih halaman kreator">' +
+      '<button type="button" class="theory-page-dot" data-kreator-jump="0" aria-label="Buka halaman 1: Profil Kreator">1</button>' +
+      '<button type="button" class="theory-page-dot" data-kreator-jump="1" aria-label="Buka halaman 2: Kredit & Kepatuhan">2</button>' +
+      "</div>" +
+      '<span class="theory-page-indicator" data-kreator-indicator="1" aria-live="polite"></span>' +
+      "</div>" +
+      '<button type="button" class="btn btn-primary theory-nav-btn" data-kreator-next="1" aria-label="Halaman kreator selanjutnya">' +
+      '<span class="theory-nav-label-full">Halaman Selanjutnya →</span>' +
+      '<span class="theory-nav-label-short">Lanjut →</span>' +
+      "</button>";
+
+    pager.appendChild(stage);
+    pager.appendChild(nav);
+
+    clearEl(slot);
+    slot.appendChild(pager);
+    updateUI(slot, false);
+  }
+
+  function refresh() {
+    var slot = document.getElementById("kreator-content-slot");
+    if (!slot) return;
+    if (!origLayout) {
+      origLayout = slot.querySelector(".creator-layout");
+      if (!origLayout) return;
+      origCards = toArray(origLayout.querySelectorAll(".creator-card"));
+      if (origCards.length < 2) return;
+    }
+
+    var desiredMode = isNarrowMode() ? "narrow" : "wide";
+    if (desiredMode !== currentMode) {
+      currentMode = desiredMode;
+      applyMode(slot, desiredMode);
+    }
+  }
+
+  function goToPage(idx, moveFocus) {
+    var slot = document.getElementById("kreator-content-slot");
+    if (!slot || currentMode !== "narrow") return;
+    if (idx < 0 || idx >= totalPages || idx === currentPage) return;
+    currentPage = idx;
+    savePageIndex(currentPage);
+    playClickSfx();
+    updateUI(slot, Boolean(moveFocus));
+  }
+
+  function bindEvents() {
+    document.addEventListener("click", function (event) {
+      if (!event.target || typeof event.target.closest !== "function") return;
+
+      var prevBtn = event.target.closest("[data-kreator-prev]");
+      if (prevBtn && !prevBtn.disabled) {
+        goToPage(currentPage - 1, currentPage === 1);
+        return;
+      }
+      var nextBtn = event.target.closest("[data-kreator-next]");
+      if (nextBtn && !nextBtn.disabled) {
+        goToPage(currentPage + 1, currentPage + 1 >= totalPages - 1);
+        return;
+      }
+      var jumpBtn = event.target.closest("[data-kreator-jump]");
+      if (jumpBtn && !jumpBtn.disabled) {
+        var idx = parseInt(jumpBtn.getAttribute("data-kreator-jump"), 10);
+        if (!isNaN(idx)) goToPage(idx, false);
+      }
+    });
+
+    function onViewportResize() {
+      if (resizeTimer) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(refresh, 120);
+    }
+
+    window.addEventListener("resize", onViewportResize);
+    window.addEventListener("orientationchange", onViewportResize);
+  }
+
+  window.LabKreatorPager = {
+    goToPage: function (idx) {
+      goToPage(idx, false);
+    },
+    refresh: refresh,
+    getState: function () {
+      return {
+        currentPage: currentPage,
+        totalPages: totalPages,
+        mode: currentMode
+      };
+    }
+  };
+
+  function init() {
+    currentPage = loadPageIndex();
+    refresh();
     bindEvents();
   }
 
