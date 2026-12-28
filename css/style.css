@@ -1,7 +1,8 @@
 /* =====================================================================
    Lab Maya: Rangkaian Listrik Seri dan Paralel
-   Design System 16:9 — Optimal untuk IFP (Interactive Flat Panel)
-   100% Offline, Kontras Tinggi, Target Sentuh >= 48px, Bebas Hover Wajib
+   Design System 16:9 — Optimal untuk IFP 75" (HD, FHD 1080p, 4K)
+   100% Offline, Zero-Scroll, Kontras Tinggi, Target Sentuh >= 48px
+   Kompatibel: Chrome 64+, Edge 79+, Firefox 67+, Opera 51+, Safari 12+
    ===================================================================== */
 
 :root {
@@ -50,6 +51,7 @@
 *::before,
 *::after {
   box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
 }
 
 [hidden] {
@@ -60,7 +62,12 @@ html,
 body {
   margin: 0;
   padding: 0;
+  width: 100%;
   height: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
   background: var(--bg-page);
   color: var(--text-main);
   font-family: var(--font-sans);
@@ -70,61 +77,92 @@ body {
 }
 
 body {
-  min-height: 100vh;
-  min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* =====================================================================
-   PANGGUNG UTAMA RASIO 16:9 ADAPTIF (Desktop, IFP, Tablet, Mobile)
+   PANGGUNG UTAMA RASIO 16:9 FLUID PENUH (IFP 75" HD / FHD / 4K)
+   Tanpa max-width 1280px/1536px — kompatibel Chrome 64+ & Safari 12+
    ===================================================================== */
 .lab-stage {
   position: relative;
-  width: 100%;
-  max-width: 1280px;
-  width: min(100%, calc((100dvh - 16px) * 16 / 9), 1280px);
-  aspect-ratio: 16 / 9;
+  width: 100vw;
+  height: 56.25vw;         /* 9 / 16 */
+  max-height: 100vh;
+  max-height: 100dvh;
+  max-width: 177.78vh;     /* 16 / 9 */
+  max-width: 177.78dvh;
   background: var(--bg-stage);
-  border-radius: var(--radius-lg);
+  border-radius: 0;
   overflow: hidden;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   box-shadow: var(--shadow-stage);
 }
 
-/* Fallback peramban lama tanpa aspect-ratio (mis. Safari 12 / Chrome 64) */
+/* Fallback peramban sangat lama tanpa aspect-ratio (tetap fluid 16:9) */
 @supports not (aspect-ratio: 16 / 9) {
   .lab-stage {
-    height: calc(100vh - 16px);
-    max-height: 720px;
+    width: 100vw;
+    height: 56.25vw;
+    max-height: 100vh;
+    max-width: 177.78vh;
   }
 }
 
-/* Penyesuaian layar IFP besar (>= 1440px / 1080p - 4K) */
-@media (min-width: 1440px) {
-  .lab-stage {
-    max-width: 1536px;
-    width: min(100%, calc((100dvh - 16px) * 16 / 9), 1536px);
+/* Skala IFP 16:9 Menengah (mis. 1440px–1699px / FHD non-fullscreen) */
+@media (min-width: 1440px) and (min-height: 780px) {
+  html {
+    font-size: 17.5px;
   }
   :root {
-    --touch-min: 52px;
+    --touch-min: 50px;
   }
 }
 
-/* Fallback layar tablet portrait / ponsel agar konten tetap lega */
+/* Skala IFP 75" Full HD 1920x1080 (termasuk 4K dengan DPR 2) */
+@media (min-width: 1700px) and (min-height: 860px) {
+  html {
+    font-size: 19px;
+  }
+  :root {
+    --touch-min: 54px;
+  }
+}
+
+/* Skala IFP 75" 4K Native 3840x2160 (DPR 1) */
+@media (min-width: 2560px) and (min-height: 1300px) {
+  html {
+    font-size: 30px;
+  }
+  :root {
+    --touch-min: 80px;
+  }
+}
+
+/* Kelas opsional dari fitStage16x9() pada viewport sempit portrait */
+.lab-stage.is-compact-portrait {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* Fallback layar sempit agar tetap zero-scroll */
 @media (max-width: 820px) {
   body {
     padding: 0;
-    display: block;
   }
   .lab-stage {
     width: 100%;
-    max-width: none;
-    aspect-ratio: auto;
-    min-height: 100vh;
-    min-height: 100dvh;
+    height: 100vh;
+    height: 100dvh;
+    max-width: 100%;
+    max-height: 100%;
     border-radius: 0;
     box-shadow: none;
   }
@@ -160,6 +198,7 @@ select,
   display: grid;
   grid-template-columns: auto minmax(180px, 1fr) auto;
   align-items: center;
+  grid-gap: 14px;
   gap: 14px;
   padding: 10px 18px;
   background: var(--surface);
@@ -170,25 +209,33 @@ select,
 .brand-badge {
   display: flex;
   align-items: center;
-  gap: 10px;
+}
+
+.brand-badge > * + * {
+  margin-left: 10px;
 }
 
 .brand-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 2.4em;
+  height: 2.4em;
   border-radius: 10px;
   background: var(--primary);
   color: #ffffff;
   flex-shrink: 0;
 }
 
+.brand-icon svg {
+  width: 1.35em;
+  height: 1.35em;
+}
+
 .brand-title {
   font-weight: 800;
   font-size: 16px;
-  font-size: clamp(0.95rem, 1.3vw, 1.12rem);
+  font-size: clamp(0.95rem, 1.3vw, 1.15rem);
   color: var(--text-main);
   letter-spacing: -0.01em;
   white-space: nowrap;
@@ -197,13 +244,16 @@ select,
 .progress-wrapper {
   display: flex;
   flex-direction: column;
-  gap: 5px;
   min-width: 0;
+}
+
+.progress-wrapper > * + * {
+  margin-top: 5px;
 }
 
 .progress-label {
   font-size: 14px;
-  font-size: clamp(0.82rem, 1.05vw, 0.95rem);
+  font-size: clamp(0.82rem, 1.05vw, 0.98rem);
   font-weight: 700;
   color: var(--primary-dark);
   white-space: nowrap;
@@ -213,7 +263,8 @@ select,
 
 .progress-track {
   width: 100%;
-  height: 8px;
+  height: 0.5em;
+  min-height: 8px;
   background: var(--surface-soft);
   border-radius: 999px;
   overflow: hidden;
@@ -229,14 +280,16 @@ select,
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+}
+
+.header-actions > * + * {
+  margin-left: 8px;
 }
 
 .icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
   padding: 0 14px;
   border: 2px solid var(--border-strong);
   border-radius: var(--radius-md);
@@ -245,6 +298,17 @@ select,
   font-weight: 700;
   font-size: 0.92rem;
   cursor: pointer;
+  white-space: nowrap;
+}
+
+.icon-btn > * + * {
+  margin-left: 8px;
+}
+
+.icon-btn svg {
+  width: 1.25em;
+  height: 1.25em;
+  flex-shrink: 0;
 }
 
 .icon-btn[aria-pressed="true"] {
@@ -258,21 +322,27 @@ select,
 }
 
 /* =====================================================================
-   AREA KONTEN UTAMA (Scroll Internal Halus Bila Dibutuhkan)
+   AREA KONTEN UTAMA (Zero-Scroll Ketat — Konten Padat Dipaginasi JS)
    ===================================================================== */
 .stage-body {
   position: relative;
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
-  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 12px 18px;
 }
 
 .screen {
+  flex: 1 1 0%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 /* =====================================================================
@@ -283,7 +353,7 @@ select,
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 10px 18px;
+  padding: 8px 18px;
   border-radius: var(--radius-md);
   border: 2px solid transparent;
   font-weight: 700;
@@ -304,7 +374,7 @@ select,
 }
 
 .btn-lg {
-  min-height: 54px;
+  min-height: 3.3em;
   padding: 12px 24px;
   font-size: 1.05rem;
 }
@@ -344,7 +414,7 @@ select,
   border-color: var(--danger);
 }
 
-/* Efek halus hanya pada perangkat pointer presisi (tanpa mengunci fungsi) */
+/* Efek halus hanya pada perangkat pointer presisi (tanpa mengunci fungsi sentuh IFP) */
 @media (hover: hover) and (pointer: fine) {
   .btn-primary:hover:not(:disabled) { background: var(--primary-dark); }
   .btn-secondary:hover:not(:disabled),
@@ -359,6 +429,8 @@ select,
   border-radius: var(--radius-md);
   padding: 14px 16px;
   box-shadow: var(--shadow-sm);
+  min-width: 0;
+  min-height: 0;
 }
 
 .eyebrow-tag {
@@ -378,18 +450,23 @@ select,
    LAYAR 1: LAMAN MUKA (COVER)
    ===================================================================== */
 .cover-layout {
+  flex: 1 1 0%;
+  min-height: 0;
   height: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
   align-items: center;
+  grid-gap: 24px;
   gap: 24px;
   padding: 8px 6px;
+  overflow: hidden;
 }
 
 .cover-copy {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
 }
 
 .cover-copy h1 {
@@ -404,7 +481,7 @@ select,
 .cover-desc {
   margin: 0;
   font-size: 17px;
-  font-size: clamp(1rem, 1.35vw, 1.16rem);
+  font-size: clamp(1rem, 1.35vw, 1.18rem);
   color: var(--text-muted);
   max-width: 52ch;
 }
@@ -416,10 +493,14 @@ select,
   margin-top: 6px;
 }
 
+.cover-cta-row > * + * {
+  margin-left: 4px;
+}
+
 .cover-visual {
   width: 100%;
   height: 100%;
-  min-height: 260px;
+  min-height: 0;
   background: linear-gradient(145deg, #0f172a 0%, #1e3a5f 100%);
   border-radius: var(--radius-lg);
   border: 2px solid #334155;
@@ -434,6 +515,7 @@ select,
    TAB BAR & LAYOUT PANDUAN / LKPD
    ===================================================================== */
 .panel-topbar {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -443,10 +525,13 @@ select,
 
 .tabs-bar {
   display: inline-flex;
-  gap: 6px;
   padding: 4px;
   background: var(--surface-soft);
   border-radius: var(--radius-md);
+}
+
+.tabs-bar > * + * {
+  margin-left: 6px;
 }
 
 .tab-btn {
@@ -468,14 +553,19 @@ select,
 }
 
 .tab-panel {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .theory-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-gap: 12px;
   gap: 12px;
 }
 
@@ -506,17 +596,21 @@ select,
   color: var(--primary-dark);
   font-weight: 800;
   font-size: 0.9rem;
+  white-space: nowrap;
 }
 
 /* =====================================================================
-   LAYAR 3: SIMULASI INTERAKTIF (Siap untuk Tahap 3C)
+   LAYAR 3: SIMULASI INTERAKTIF (Base Rules)
    ===================================================================== */
 .sim-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(290px, 0.85fr);
+  grid-gap: 14px;
   gap: 14px;
+  flex: 1 1 0%;
   height: 100%;
   min-height: 0;
+  overflow: hidden;
 }
 
 .sim-board-col {
@@ -524,9 +618,12 @@ select,
   flex-direction: column;
   gap: 10px;
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .sim-toolbar {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -534,8 +631,8 @@ select,
 }
 
 .circuit-canvas-wrap {
-  flex: 1 1 260px;
-  min-height: 240px;
+  flex: 1 1 0%;
+  min-height: 180px;
   background: #ffffff;
   border: 2px solid var(--border-strong);
   border-radius: var(--radius-md);
@@ -549,12 +646,12 @@ select,
 .circuit-canvas-wrap svg {
   width: 100%;
   height: 100%;
-  max-height: 360px;
 }
 
 .meter-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-gap: 8px;
   gap: 8px;
 }
 
@@ -610,7 +707,9 @@ select,
   border: 2px solid var(--border);
   border-radius: var(--radius-md);
   padding: 12px;
-  overflow-y: auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .control-group {
@@ -631,12 +730,15 @@ select,
   display: grid;
   grid-template-columns: var(--touch-min) minmax(0, 1fr) var(--touch-min);
   align-items: center;
+  grid-gap: 8px;
   gap: 8px;
 }
 
 .stepper-btn {
   width: var(--touch-min);
   height: var(--touch-min);
+  min-width: var(--touch-min);
+  min-height: var(--touch-min);
   border: 2px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--surface-alt);
@@ -682,6 +784,7 @@ input[type="range"]::-moz-range-thumb {
 .preset-grid {
   display: grid;
   grid-template-columns: 1fr;
+  grid-gap: 6px;
   gap: 6px;
 }
 
@@ -695,11 +798,12 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* =====================================================================
-   LAYAR 4: LKPD & EVALUASI (Siap untuk Tahap 3D)
+   LAYAR 4: LKPD & EVALUASI (Zero-Scroll + Paginasi)
    ===================================================================== */
 .lkpd-table-wrap {
   width: 100%;
-  overflow-x: auto;
+  max-height: none;
+  overflow: hidden;
   border: 2px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
@@ -709,15 +813,18 @@ input[type="range"]::-moz-range-thumb {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.9rem;
-  min-width: 640px;
+  min-width: 0;
+  table-layout: fixed;
 }
 
 .lkpd-table th,
 .lkpd-table td {
-  padding: 10px 12px;
+  padding: 10px 10px;
   border-bottom: 1px solid var(--border);
   text-align: left;
   vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .lkpd-table th {
@@ -739,7 +846,7 @@ input[type="range"]::-moz-range-thumb {
 
 .form-textarea {
   min-height: 76px;
-  resize: vertical;
+  resize: none;
 }
 
 .quiz-card {
@@ -750,6 +857,8 @@ input[type="range"]::-moz-range-thumb {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .quiz-option {
@@ -783,22 +892,36 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* =====================================================================
-   LAYAR 5: IDENTITAS KREATOR
+   LAYAR 5: IDENTITAS KREATOR (Zero-Scroll)
    ===================================================================== */
+#kreator-content-slot {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
 .creator-layout {
+  flex: 1 1 0%;
+  min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-gap: 16px;
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
+  overflow: hidden;
 }
 
 /* =====================================================================
-   FOOTER NAVIGASI PERSISTEN
+   FOOTER NAVIGASI PERSISTEN (Zona Bawah Ramah Jangkauan IFP)
    ===================================================================== */
 .stage-footer {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
+  grid-gap: 12px;
   gap: 12px;
   padding: 8px 18px;
   background: var(--surface);
@@ -809,15 +932,18 @@ input[type="range"]::-moz-range-thumb {
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: 6px;
   flex-wrap: nowrap;
-  overflow-x: auto;
+  overflow: hidden;
+}
+
+.step-nav > * + * {
+  margin-left: 6px;
 }
 
 .step-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  min-height: var(--touch-min);
   padding: 8px 14px;
   border: 2px solid var(--border);
   border-radius: 999px;
@@ -827,6 +953,10 @@ input[type="range"]::-moz-range-thumb {
   font-size: 0.88rem;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.step-pill > * + * {
+  margin-left: 7px;
 }
 
 .step-pill.is-visited {
@@ -844,8 +974,10 @@ input[type="range"]::-moz-range-thumb {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 1.55em;
+  height: 1.55em;
+  min-width: 24px;
+  min-height: 24px;
   border-radius: 50%;
   background: rgba(15, 23, 42, 0.12);
   font-size: 0.8rem;
@@ -857,10 +989,14 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* =====================================================================
-   MODAL KONFIRMASI INLINE & TOAST
+   MODAL KONFIRMASI INLINE & TOAST (Di dalam #lab-stage)
    ===================================================================== */
 .modal-backdrop {
   position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   background: rgba(15, 23, 42, 0.62);
   display: flex;
@@ -871,12 +1007,18 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .modal-card {
-  width: min(100%, 440px);
+  width: 100%;
+  max-width: 28rem;
+  max-height: calc(100% - 24px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--surface);
   border: 2px solid var(--border-strong);
   border-radius: var(--radius-lg);
   padding: 20px;
   box-shadow: var(--shadow-stage);
+  outline: none;
 }
 
 .modal-card h2 {
@@ -892,7 +1034,11 @@ input[type="range"]::-moz-range-thumb {
 .modal-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  margin-top: auto;
+}
+
+.modal-actions > * + * {
+  margin-left: 10px;
 }
 
 .stage-toast {
@@ -910,15 +1056,29 @@ input[type="range"]::-moz-range-thumb {
   z-index: 60;
   max-width: 90%;
   text-align: center;
+  pointer-events: none;
+}
+
+@media (min-width: 1700px) and (min-height: 860px) {
+  .stage-toast {
+    bottom: 92px;
+  }
+}
+
+@media (min-width: 2560px) and (min-height: 1300px) {
+  .stage-toast {
+    bottom: 140px;
+  }
 }
 
 /* =====================================================================
-   RESPONSIF LAYAR KECIL / TABLET PORTRAIT
+   RESPONSIF LAYAR KECIL (Fallback darurat bila jendela diperkecil)
    ===================================================================== */
 @media (max-width: 960px) {
   .sim-layout {
     grid-template-columns: 1fr;
-    height: auto;
+    height: 100%;
+    overflow: hidden;
   }
   .theory-grid,
   .creator-layout {
@@ -942,6 +1102,7 @@ input[type="range"]::-moz-range-thumb {
   }
   .stage-footer {
     grid-template-columns: auto auto;
+    grid-gap: 8px;
     gap: 8px;
   }
   .step-nav {
@@ -953,11 +1114,11 @@ input[type="range"]::-moz-range-thumb {
     display: none;
   }
 }
+
 /* =====================================================================
    TAHAP 3B: COVER SVG, TEORI, PROSEDUR & HALAMAN KREATOR (IFP 16:9)
    ===================================================================== */
 
-/* Animasi aliran arus halus pada SVG Cover (ringan & patuh reduced-motion) */
 @keyframes currentDash {
   from { stroke-dashoffset: 28; }
   to { stroke-dashoffset: 0; }
@@ -984,6 +1145,7 @@ input[type="range"]::-moz-range-thumb {
 .theory-intro-bar {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-gap: 10px;
   gap: 10px;
 }
 
@@ -1075,10 +1237,14 @@ input[type="range"]::-moz-range-thumb {
 
 /* Layar 2: Prosedur Percobaan & Pengenalan Alat */
 .proc-layout {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: hidden;
   display: grid;
   grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  grid-gap: 14px;
   gap: 14px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .section-heading-sm {
@@ -1090,6 +1256,7 @@ input[type="range"]::-moz-range-thumb {
 .tool-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-gap: 8px;
   gap: 8px;
 }
 
@@ -1104,8 +1271,8 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .tool-symbol {
-  width: 38px;
-  height: 38px;
+  width: 2.35em;
+  height: 2.35em;
   border-radius: 8px;
   background: var(--primary);
   color: #ffffff;
@@ -1155,8 +1322,10 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .proc-step-num {
-  width: 28px;
-  height: 28px;
+  width: 1.8em;
+  height: 1.8em;
+  min-width: 28px;
+  min-height: 28px;
   border-radius: 50%;
   background: var(--primary);
   color: #ffffff;
@@ -1173,18 +1342,25 @@ input[type="range"]::-moz-range-thumb {
 .creator-card {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .creator-profile-head {
   display: flex;
   align-items: center;
-  gap: 14px;
+}
+
+.creator-profile-head > * + * {
+  margin-left: 14px;
 }
 
 .creator-avatar {
-  width: 68px;
-  height: 68px;
+  width: 4.1em;
+  height: 4.1em;
+  min-width: 64px;
+  min-height: 64px;
   border-radius: 50%;
   background: linear-gradient(135deg, var(--primary) 0%, #0f172a 100%);
   color: #ffffff;
@@ -1268,8 +1444,12 @@ input[type="range"]::-moz-range-thumb {
 .creator-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
   padding-top: 6px;
+  margin-top: auto;
+}
+
+.creator-actions > * + * {
+  margin-left: 10px;
 }
 
 @media (max-width: 960px) {
@@ -1285,8 +1465,6 @@ input[type="range"]::-moz-range-thumb {
   .flow-dash-fast {
     animation: none;
   }
-}
-@media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
@@ -1294,12 +1472,14 @@ input[type="range"]::-moz-range-thumb {
     animation-duration: 0.01ms !important;
   }
 }
+
 /* =====================================================================
    TAHAP 3C: ENGINE SIMULASI INTERAKTIF (SVG, ALAT UKUR & KONTROL IFP)
    ===================================================================== */
 
 .sim-layout {
   grid-template-columns: minmax(0, 1.62fr) minmax(300px, 0.88fr);
+  grid-gap: 12px;
   gap: 12px;
 }
 
@@ -1319,16 +1499,19 @@ input[type="range"]::-moz-range-thumb {
 .tool-seg-group {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
   padding: 3px;
   background: var(--surface-soft);
   border-radius: 10px;
   border: 1.5px solid var(--border);
 }
 
+.tool-seg-group > * + * {
+  margin-left: 3px;
+}
+
 .seg-btn {
-  min-height: 40px;
-  min-width: 44px;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
   padding: 6px 11px;
   border: none;
   border-radius: 8px;
@@ -1349,8 +1532,8 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .circuit-canvas-wrap {
-  flex: 1 1 250px;
-  min-height: 230px;
+  flex: 1 1 0%;
+  min-height: 180px;
   padding: 6px;
   position: relative;
   display: flex;
@@ -1360,10 +1543,9 @@ input[type="range"]::-moz-range-thumb {
 
 .circuit-canvas-wrap svg {
   width: 100%;
-  height: auto;
-  flex: 1 1 auto;
-  min-height: 205px;
-  max-height: 350px;
+  height: 100%;
+  flex: 1 1 0%;
+  min-height: 0;
   display: block;
 }
 
@@ -1395,8 +1577,8 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .probe-pill {
-  min-height: 34px;
-  min-width: 44px;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
   padding: 4px 10px;
   border-radius: 999px;
   border: 1.5px solid var(--border-strong);
@@ -1418,6 +1600,7 @@ input[type="range"]::-moz-range-thumb {
 .meter-compare-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  grid-gap: 8px;
   gap: 8px;
   align-items: stretch;
 }
@@ -1425,6 +1608,7 @@ input[type="range"]::-moz-range-thumb {
 .meter-strip {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-gap: 6px;
   gap: 6px;
 }
 
@@ -1484,18 +1668,21 @@ input[type="range"]::-moz-range-thumb {
 
 .compare-tabs {
   display: inline-flex;
-  gap: 3px;
+}
+
+.compare-tabs > * + * {
+  margin-left: 4px;
 }
 
 .mini-pill {
-  min-height: 28px;
-  min-width: 34px;
-  padding: 2px 7px;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
+  padding: 4px 10px;
   border-radius: 6px;
   border: 1.5px solid var(--border-strong);
   background: var(--surface-alt);
   color: var(--text-muted);
-  font-size: 0.72rem;
+  font-size: 0.74rem;
   font-weight: 800;
   cursor: pointer;
   touch-action: manipulation;
@@ -1515,15 +1702,17 @@ input[type="range"]::-moz-range-thumb {
 
 .bar-row {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) 64px;
+  grid-template-columns: 32px minmax(0, 1fr) 72px;
   align-items: center;
+  grid-gap: 6px;
   gap: 6px;
   font-size: 0.74rem;
   font-weight: 700;
 }
 
 .bar-track {
-  height: 10px;
+  height: 0.65em;
+  min-height: 10px;
   background: var(--surface-soft);
   border-radius: 999px;
   overflow: hidden;
@@ -1559,12 +1748,16 @@ input[type="range"]::-moz-range-thumb {
   gap: 8px;
   padding: 10px 12px;
   min-height: 0;
+  overflow: hidden;
 }
 
 #sim-controls-slot {
   display: flex;
   flex-direction: column;
   gap: 7px;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .control-group {
@@ -1586,20 +1779,21 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .stepper-row {
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-columns: var(--touch-min) minmax(0, 1fr) var(--touch-min);
+  grid-gap: 6px;
   gap: 6px;
 }
 
 .stepper-btn {
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  min-height: 44px;
+  width: var(--touch-min);
+  height: var(--touch-min);
+  min-width: var(--touch-min);
+  min-height: var(--touch-min);
   font-size: 1.3rem;
 }
 
 .sim-control-col input[type="range"] {
-  min-height: 44px;
+  min-height: var(--touch-min);
   background: transparent;
   border: none;
 }
@@ -1641,12 +1835,13 @@ input[type="range"]::-moz-range-thumb {
 .break-toggle-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-gap: 6px;
   gap: 6px;
 }
 
 .break-btn {
-  min-height: 42px;
-  min-width: 44px;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
   padding: 4px 6px;
   border-radius: var(--radius-sm);
   border: 2px solid var(--success);
@@ -1668,11 +1863,12 @@ input[type="range"]::-moz-range-thumb {
 .preset-grid {
   display: grid;
   grid-template-columns: 1fr;
+  grid-gap: 5px;
   gap: 5px;
 }
 
 .preset-btn {
-  min-height: 38px;
+  min-height: var(--touch-min);
   padding: 6px 10px;
   border-radius: var(--radius-sm);
   border: 1.5px solid var(--border-strong);
@@ -1707,32 +1903,15 @@ input[type="range"]::-moz-range-thumb {
 .sim-action-row {
   display: grid;
   grid-template-columns: 1.25fr 1fr;
+  grid-gap: 6px;
   gap: 6px;
   padding-top: 6px;
 }
 
 .sim-action-row .btn {
-  min-height: 46px;
+  min-height: var(--touch-min);
   padding: 8px 10px;
   font-size: 0.86rem;
-}
-
-@media (min-width: 1440px) {
-  .seg-btn,
-  .break-btn,
-  .preset-btn,
-  .probe-pill {
-    min-height: 44px;
-  }
-  .stepper-btn {
-    width: 48px;
-    height: 48px;
-    min-width: 48px;
-    min-height: 48px;
-  }
-  .stepper-row {
-    grid-template-columns: 48px minmax(0, 1fr) 48px;
-  }
 }
 
 @media (max-width: 960px) {
@@ -1743,13 +1922,15 @@ input[type="range"]::-moz-range-thumb {
     grid-template-columns: 1fr 1fr;
   }
 }
+
 /* =====================================================================
-   TAHAP 3D: LKPD PENGAMATAN, EKSPOR LOKAL & EVALUASI 5 SOAL (IFP 16:9)
+   TAHAP 3D: LKPD PENGAMATAN, EKSPOR .DOC & EVALUASI 5 SOAL (IFP 16:9)
    ===================================================================== */
 
 .lkpd-header-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.25fr);
+  grid-gap: 10px;
   gap: 10px;
   align-items: end;
   background: var(--surface);
@@ -1773,7 +1954,7 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .lkpd-header-grid .form-input {
-  min-height: 44px;
+  min-height: var(--touch-min);
   padding: 6px 10px;
   font-size: 0.9rem;
 }
@@ -1786,7 +1967,7 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .lkpd-toolbar-actions .btn {
-  min-height: 44px;
+  min-height: var(--touch-min);
   padding: 6px 12px;
   font-size: 0.84rem;
 }
@@ -1805,12 +1986,13 @@ input[type="range"]::-moz-range-thumb {
 .manual-entry-grid {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-gap: 8px;
   gap: 8px;
 }
 
 .manual-entry-grid .form-input,
 .manual-entry-grid select {
-  min-height: 42px;
+  min-height: var(--touch-min);
   padding: 6px 8px;
   font-size: 0.86rem;
 }
@@ -1818,19 +2000,23 @@ input[type="range"]::-moz-range-thumb {
 .manual-entry-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
 }
 
-/* Tabel Pengamatan */
+.manual-entry-actions > * + * {
+  margin-left: 8px;
+}
+
+/* Tabel Pengamatan — Tanpa Scroll (dipaginasi JS) */
 .lkpd-table-wrap {
-  max-height: 230px;
-  overflow: auto;
-  -webkit-overflow-scrolling: touch;
+  max-height: none;
+  overflow: hidden;
 }
 
 .lkpd-table {
   font-size: 0.82rem;
-  min-width: 740px;
+  min-width: 0;
+  width: 100%;
+  table-layout: fixed;
 }
 
 .lkpd-table th,
@@ -1840,9 +2026,6 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .lkpd-table th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
   white-space: nowrap;
 }
 
@@ -1885,14 +2068,14 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .btn-row-del {
-  min-height: 36px;
-  min-width: 44px;
-  padding: 4px 8px;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
+  padding: 4px 10px;
   border-radius: var(--radius-sm);
   border: 1.5px solid var(--danger);
   background: var(--surface);
   color: var(--danger);
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   font-weight: 800;
   cursor: pointer;
   touch-action: manipulation;
@@ -1902,7 +2085,9 @@ input[type="range"]::-moz-range-thumb {
 .reflection-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-gap: 10px;
   gap: 10px;
+  min-height: 0;
 }
 
 .reflection-card {
@@ -1913,6 +2098,7 @@ input[type="range"]::-moz-range-thumb {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-height: 0;
 }
 
 .reflection-q {
@@ -1951,11 +2137,14 @@ input[type="range"]::-moz-range-thumb {
 .export-btn-group {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+}
+
+.export-btn-group > * + * {
+  margin-left: 6px;
 }
 
 .export-btn-group .btn {
-  min-height: 42px;
+  min-height: var(--touch-min);
   padding: 6px 12px;
   font-size: 0.84rem;
 }
@@ -1980,6 +2169,7 @@ input[type="range"]::-moz-range-thumb {
    EVALUASI (5 Soal Studi Kasus — 1 Soal Fokus Ramah IFP)
    ===================================================================== */
 .quiz-topbar {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1995,12 +2185,15 @@ input[type="range"]::-moz-range-thumb {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+}
+
+.quiz-pills > * + * {
+  margin-left: 6px;
 }
 
 .quiz-num-pill {
-  min-width: 48px;
-  min-height: 42px;
+  min-width: var(--touch-min);
+  min-height: var(--touch-min);
   padding: 4px 10px;
   border-radius: 10px;
   border: 2px solid var(--border-strong);
@@ -2034,7 +2227,10 @@ input[type="range"]::-moz-range-thumb {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+}
+
+.quiz-stats-group > * + * {
+  margin-left: 8px;
 }
 
 .quiz-score-chip {
@@ -2074,6 +2270,7 @@ input[type="range"]::-moz-range-thumb {
 .quiz-options-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-gap: 8px;
   gap: 8px;
 }
 
@@ -2081,15 +2278,17 @@ input[type="range"]::-moz-range-thumb {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  min-height: 54px;
+  min-height: 3.35em;
   padding: 10px 12px;
   font-size: 0.92rem;
   line-height: 1.32;
 }
 
 .opt-key {
-  width: 28px;
-  height: 28px;
+  width: 1.85em;
+  height: 1.85em;
+  min-width: 28px;
+  min-height: 28px;
   border-radius: 8px;
   background: var(--surface-soft);
   color: var(--text-main);
@@ -2144,6 +2343,7 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .quiz-nav-row {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -2159,13 +2359,16 @@ input[type="range"]::-moz-range-thumb {
   padding: 16px 18px;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
+  grid-gap: 18px;
   gap: 18px;
   align-items: center;
 }
 
 .score-circle {
-  width: 112px;
-  height: 112px;
+  width: 6.8em;
+  height: 6.8em;
+  min-width: 112px;
+  min-height: 112px;
   border-radius: 50%;
   background: var(--primary-soft);
   border: 6px solid var(--primary);
@@ -2190,11 +2393,13 @@ input[type="range"]::-moz-range-thumb {
 .summary-review-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-gap: 6px;
   gap: 6px;
   margin-top: 8px;
 }
 
 .review-chip {
+  min-height: var(--touch-min);
   padding: 7px 6px;
   border-radius: var(--radius-sm);
   text-align: center;
@@ -2235,71 +2440,23 @@ input[type="range"]::-moz-range-thumb {
     margin: 0 auto;
   }
 }
+
 /* =====================================================================
-   TAHAP 3E: POLISH SENTUH IFP (>= 44x44 px), LAYAR 720p & MODE CETAK
+   TAHAP 3E: POLISH SENTUH IFP, KERAPATAN 720p & MODE CETAK
    ===================================================================== */
 
-/* Peningkatan target sentuh pada layar sentuh (IFP, tablet, ponsel) */
 @media (pointer: coarse) {
   .seg-btn,
   .probe-pill,
   .mini-pill,
   .btn-row-del,
-  .preset-btn {
-    min-height: 44px;
-    min-width: 44px;
+  .preset-btn,
+  .step-pill {
+    min-height: var(--touch-min);
+    min-width: var(--touch-min);
   }
   .mini-pill {
     padding: 4px 10px;
-  }
-  .step-pill {
-    min-height: 46px;
-  }
-}
-
-/* Kerapatan presisi untuk panggung 1280x720 agar bebas scroll vertikal */
-@media (min-width: 821px) and (max-height: 760px) {
-  .stage-header {
-    padding: 7px 14px;
-  }
-  .stage-footer {
-    padding: 6px 14px;
-  }
-  .stage-body {
-    padding: 10px 14px;
-  }
-  .sim-layout {
-    gap: 10px;
-  }
-  .sim-control-col {
-    padding: 8px 10px;
-    gap: 6px;
-  }
-  #sim-controls-slot {
-    gap: 5px;
-  }
-  .circuit-canvas-wrap svg {
-    min-height: 185px;
-    max-height: 300px;
-  }
-  .sim-control-col input[type="range"] {
-    min-height: 40px;
-  }
-  .stepper-btn {
-    width: 42px;
-    height: 42px;
-    min-width: 42px;
-    min-height: 42px;
-  }
-  .stepper-row {
-    grid-template-columns: 42px minmax(0, 1fr) 42px;
-  }
-  .preset-btn {
-    min-height: 34px;
-    padding: 4px 8px;
-  }
-  .lkpd-table-wrap {
-    max-height: 195px;
   }
 }
 
@@ -2321,18 +2478,23 @@ input[type="range"]::-moz-range-thumb {
 
 /* Mode Cetak Bersih untuk Guru/Murid (hanya konten utama) */
 @media print {
+  html,
   body {
     background: #ffffff;
     padding: 0;
     display: block;
+    overflow: visible;
+    height: auto;
   }
   .lab-stage {
     width: 100%;
+    height: auto;
     max-width: none;
-    aspect-ratio: auto;
+    max-height: none;
     box-shadow: none;
     border-radius: 0;
     display: block;
+    overflow: visible;
   }
   .stage-header,
   .stage-footer,
@@ -2358,12 +2520,11 @@ input[type="range"]::-moz-range-thumb {
     grid-template-columns: 1fr;
   }
 }
+
 /* =====================================================================
    PATCH ZERO-SCROLL & PAGINASI HALAMAN TEORI (16:9 & RAMAH IFP)
-   Tempel di bagian paling bawah ./css/style.css
    ===================================================================== */
 
-/* Kunci rantai induk hanya ketika tab Teori aktif (ditangani JS) */
 .theory-ancestor-lock {
   display: flex !important;
   flex-direction: column !important;
@@ -2390,7 +2551,6 @@ input[type="range"]::-moz-range-thumb {
   display: none !important;
 }
 
-/* Wrapper utama paginasi di dalam #panel-teori */
 .theory-pager {
   box-sizing: border-box;
   display: flex;
@@ -2543,7 +2703,6 @@ input[type="range"]::-moz-range-thumb {
   line-height: 1.2;
 }
 
-/* Kunci diagram SVG agar fleksibel penuh tanpa mendorong tinggi kartu */
 .theory-pager .theory-diagram-box {
   position: relative;
   box-sizing: border-box;
@@ -2600,7 +2759,6 @@ input[type="range"]::-moz-range-thumb {
   margin-top: 3px;
 }
 
-/* Mode Fallback (struktur blok umum selain .theory-intro-bar / .theory-grid) */
 .theory-subpage-body.is-generic {
   justify-content: flex-start;
 }
@@ -2630,8 +2788,8 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .theory-nav-btn {
-  min-height: var(--touch-min, 44px);
-  min-width: var(--touch-min, 44px);
+  min-height: var(--touch-min, 48px);
+  min-width: var(--touch-min, 48px);
   padding: 0 14px;
   font-size: 0.86rem;
   font-weight: 700;
@@ -2676,8 +2834,8 @@ input[type="range"]::-moz-range-thumb {
 
 .theory-page-dot {
   box-sizing: border-box;
-  min-height: var(--touch-min, 44px);
-  min-width: var(--touch-min, 44px);
+  min-height: var(--touch-min, 48px);
+  min-width: var(--touch-min, 48px);
   padding: 0 12px;
   border-radius: 10px;
   border: 1.5px solid var(--border, #cbd5e1);
@@ -2709,12 +2867,11 @@ input[type="range"]::-moz-range-thumb {
   display: none;
 }
 
-/* Skala ergonomi layar besar / IFP (1080p - 4K) */
 @media (min-width: 1200px) {
   .theory-nav-btn,
   .theory-page-dot {
-    min-height: var(--touch-min, 52px);
-    min-width: var(--touch-min, 52px);
+    min-height: var(--touch-min, 50px);
+    min-width: var(--touch-min, 50px);
     font-size: 0.92rem;
   }
 
@@ -2728,7 +2885,6 @@ input[type="range"]::-moz-range-thumb {
   }
 }
 
-/* Penyesuaian tinggi layar pendek (mis. laptop 1366x640 / jendela pendek) */
 @media (max-height: 680px) {
   .theory-subpage-title {
     margin-bottom: 4px;
@@ -2793,7 +2949,6 @@ input[type="range"]::-moz-range-thumb {
   }
 }
 
-/* Mode Portrait Sempit / Smartphone: 1 kartu per halaman */
 @media (max-width: 720px) {
   .theory-subpage-body.is-concepts .theory-intro-bar {
     grid-template-columns: minmax(0, 1fr);
@@ -2839,46 +2994,12 @@ input[type="range"]::-moz-range-thumb {
     font-size: 0.8rem;
   }
 }
+
 /* =====================================================================
    PATCH VISUAL NYATA, TOMBOL TEGAS & KANVAS RESPONSIF (#screen-simulasi)
-   Tempel di bagian paling bawah ./css/style.css
+   Semua kelas dipertahankan; overflow & hover sudah disesuaikan IFP
    ===================================================================== */
 
-/* Grid utama 2 kolom proporsional */
-[data-screen="simulasi"] .sim-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.52fr) minmax(360px, 1fr);
-  gap: 10px;
-  flex: 1 1 0%;
-  min-height: 0;
-  height: 100%;
-  overflow: hidden;
-}
-
-[data-screen="simulasi"] .sim-board-col {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-[data-screen="simulasi"] .sim-control-col {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  padding: 8px 10px;
-  border-radius: 14px;
-  background: #ffffff;
-  border: 1.5px solid var(--border, #cbd5e1);
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-
-/* Status bar atas papan */
 .sim-board-status-bar {
   flex: 0 0 auto;
   display: flex;
@@ -2888,384 +3009,22 @@ input[type="range"]::-moz-range-thumb {
   gap: 6px;
 }
 
-.sim-topo-chips {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.sim-topo-badge {
-  padding: 2px 10px;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  font-weight: 800;
-  border: 1.5px solid transparent;
-}
-
-.sim-topo-badge.is-series {
-  background: #e0f2fe;
-  border-color: #38bdf8;
-  color: #075985;
-}
-
-.sim-topo-badge.is-parallel {
-  background: #dcfce7;
-  border-color: #4ade80;
-  color: #166534;
-}
-
-.sim-topo-badge.is-mixed {
-  background: #fef3c7;
-  border-color: #f59e0b;
-  color: #92400e;
-}
-
-.sim-formula-hint {
-  font-size: 0.8rem;
-  font-weight: 800;
-  color: var(--text-main, #0f172a);
-}
-
 .sim-flow-legend {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   font-size: 0.78rem;
   font-weight: 700;
   color: var(--text-muted, #475569);
 }
 
-.sim-flow-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  display: inline-block;
+.sim-flow-legend > * + * {
+  margin-left: 6px;
 }
 
-.sim-flow-dot.is-conv { background: #0ea5e9; }
-.sim-flow-dot.is-electron { background: #8b5cf6; }
-
-/* Papan Kanvas SVG Responsif Penuh */
-.sim-board-frame {
-  flex: 1 1 0%;
-  min-height: 230px;
-  display: flex;
-  flex-direction: column;
-  background: #ffffff;
-  border: 1.5px solid #cbd5e1;
-  border-radius: 14px;
-  padding: 6px;
-  box-shadow: inset 0 1px 0 #ffffff, 0 2px 8px rgba(15, 23, 42, 0.06);
-  overflow: hidden;
+.sim-btn-row.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.circuit-canvas-wrap {
-  position: relative;
-  flex: 1 1 0%;
-  min-height: 200px;
-  width: 100%;
-  overflow: hidden;
-}
-
-.circuit-canvas-wrap > svg.sim-board-svg {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.sim-canvas-hint {
-  flex: 0 0 auto;
-  padding: 4px 6px 1px;
-  text-align: center;
-  font-size: 0.76rem;
-  font-weight: 600;
-  color: #475569;
-}
-
-/* Efek interaktif Hover & Focus pada objek SVG */
-.svg-hotspot {
-  cursor: pointer;
-  outline: none;
-}
-
-.svg-hotspot .hotspot-ring {
-  transition: fill 0.14s ease, stroke 0.14s ease;
-}
-
-.svg-hotspot:hover .hotspot-ring {
-  fill: rgba(2, 132, 199, 0.12);
-  stroke: #0284c7;
-  stroke-width: 2;
-}
-
-.svg-hotspot:focus-visible .hotspot-ring {
-  fill: rgba(245, 158, 11, 0.16);
-  stroke: #f59e0b;
-  stroke-width: 2.8;
-}
-
-/* Banner info / peringatan */
-.sim-banner {
-  padding: 6px 10px;
-  border-radius: 9px;
-  font-size: 0.8rem;
-  font-weight: 700;
-  line-height: 1.3;
-  border: 1.5px solid transparent;
-}
-
-.sim-banner.is-info {
-  background: #f0f9ff;
-  border-color: #bae6fd;
-  color: #0c4a6e;
-}
-
-.sim-banner.is-open {
-  background: #f1f5f9;
-  border-color: #94a3b8;
-  color: #334155;
-}
-
-.sim-banner.is-warn {
-  background: #fffbeb;
-  border-color: #f59e0b;
-  color: #78350f;
-}
-
-.sim-banner.is-danger {
-  background: #fef2f2;
-  border-color: #dc2626;
-  color: #7f1d1d;
-}
-
-/* 4 Kartu Meter */
-.sim-meters-grid {
-  flex: 0 0 auto;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.sim-meter-card {
-  background: #ffffff;
-  border: 1.5px solid #cbd5e1;
-  border-radius: 10px;
-  padding: 5px 8px;
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.sim-meter-lbl {
-  font-size: 0.7rem;
-  font-weight: 800;
-  color: #475569;
-}
-
-.sim-meter-val {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.98rem;
-  font-weight: 900;
-  font-variant-numeric: tabular-nums;
-}
-
-.sim-meter-val.is-blue { color: #075985; }
-.sim-meter-val.is-teal { color: #0f766e; }
-.sim-meter-val.is-violet { color: #6d28d9; }
-.sim-meter-val.is-amber { color: #b45309; }
-
-/* Kartu Grafik Perbandingan Batang */
-.sim-chart-card {
-  flex: 0 0 auto;
-  background: #ffffff;
-  border: 1.5px solid #cbd5e1;
-  border-radius: 10px;
-  padding: 6px 10px;
-}
-
-.sim-chart-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  margin-bottom: 5px;
-}
-
-.sim-chart-title {
-  font-size: 0.75rem;
-  font-weight: 800;
-  color: #475569;
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
-}
-
-.sim-chart-tabs {
-  display: flex;
-  gap: 4px;
-}
-
-.sim-chart-tabs .mini-pill {
-  min-height: 36px;
-  padding: 4px 10px;
-  border-radius: 8px;
-  border: 1.5px solid #94a3b8;
-  background: #f8fafc;
-  color: #0f172a;
-  font-size: 0.78rem;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.sim-chart-tabs .mini-pill.is-active {
-  background: #0369a1;
-  border-color: #0369a1;
-  color: #ffffff;
-  box-shadow: 0 2px 5px rgba(3, 105, 161, 0.25);
-}
-
-.sim-chart-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.sim-bar-row {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) 68px;
-  gap: 6px;
-  align-items: center;
-}
-
-.sim-bar-name {
-  font-size: 0.78rem;
-  font-weight: 800;
-  color: #0f172a;
-}
-
-.sim-bar-track {
-  height: 11px;
-  border-radius: 999px;
-  background: #e2e8f0;
-  overflow: hidden;
-}
-
-.sim-bar-fill {
-  height: 100%;
-  border-radius: 999px;
-  transition: width 0.16s ease;
-}
-
-.sim-bar-val {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.76rem;
-  font-weight: 800;
-  text-align: right;
-  color: #0f172a;
-}
-
-/* =====================================================================
-   GAYA TOMBOL PANEL KONTROL KANAN (TEGAS, TIMBUL, >= 44px, ANTI-POLOS)
-   ===================================================================== */
-.sim-ctrl-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  height: 100%;
-  justify-content: space-between;
-}
-
-.sim-ctrl-group {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.sim-ctrl-title {
-  font-size: 0.72rem;
-  font-weight: 800;
-  color: #475569;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  line-height: 1.15;
-}
-
-.sim-btn-row {
-  display: grid;
-  gap: 5px;
-}
-
-.sim-btn-row.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.sim-btn-row.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.sim-btn-row.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.sim-btn-row.sim-actions-bottom {
-  grid-template-columns: 1.5fr 1fr;
-  margin-top: 2px;
-}
-
-/* Spesifisitas tinggi agar tidak pernah tertimpa rule polos */
-#sim-controls-slot button.sim-ui-btn {
-  box-sizing: border-box;
-  min-height: 44px;
-  min-width: 44px;
-  padding: 6px 8px;
-  border-radius: 10px;
-  border: 1.5px solid #94a3b8;
-  background: #f8fafc;
-  color: #0f172a;
-  font-family: inherit;
-  font-size: 0.84rem;
-  font-weight: 800;
-  line-height: 1.1;
-  white-space: nowrap;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  box-shadow: 0 2px 0 #cbd5e1;
-  touch-action: manipulation;
-  transition: background-color 0.14s ease, border-color 0.14s ease,
-    color 0.14s ease, transform 0.08s ease, box-shadow 0.12s ease;
-}
-
-#sim-controls-slot button.sim-ui-btn:hover {
-  background: #e0f2fe;
-  border-color: #0284c7;
-  color: #0c4a6e;
-}
-
-#sim-controls-slot button.sim-ui-btn:active {
-  transform: translateY(1px);
-  box-shadow: 0 1px 0 #cbd5e1;
-}
-
-#sim-controls-slot button.sim-ui-btn:focus-visible {
-  outline: 3px solid #f59e0b;
-  outline-offset: 2px;
-}
-
-/* Status Aktif Topologi (Biru Solid) */
-#sim-controls-slot button.sim-ui-btn.is-active {
-  background: #0369a1;
-  border-color: #075985;
-  color: #ffffff;
-  box-shadow: 0 2px 0 #0c4a6e;
-}
-
-#sim-controls-slot button.sim-ui-btn.is-active:hover {
-  background: #0284c7;
-  color: #ffffff;
-}
-
-/* Toggle Beban & Arah Arus (Aksen Teal Tipis) */
 #sim-controls-slot button.sim-ui-btn.is-tinted {
   background: #f0f9ff;
   border-color: #0284c7;
@@ -3273,134 +3032,8 @@ input[type="range"]::-moz-range-thumb {
   box-shadow: 0 2px 0 #7dd3fc;
 }
 
-/* Status Aktif Probe Voltmeter (Ungu Solid) */
-#sim-controls-slot button.sim-ui-btn.is-active-violet {
-  background: #6d28d9;
-  border-color: #5b21b6;
-  color: #ffffff;
-  box-shadow: 0 2px 0 #4c1d95;
-}
-
-/* Tombol Skenario Cepat */
-#sim-controls-slot button.sim-preset-btn {
-  background: #fffbeb;
-  border-color: #d97706;
-  color: #92400e;
-  box-shadow: 0 2px 0 #fcd34d;
-  font-size: 0.8rem;
-}
-
-#sim-controls-slot button.sim-preset-btn:hover {
-  background: #fef3c7;
-  color: #78350f;
-}
-
-/* Tombol Catat ke LKPD (Hijau Solid) */
-#sim-controls-slot button.sim-ui-btn.is-success {
-  background: #15803d;
-  border-color: #166534;
-  color: #ffffff;
-  box-shadow: 0 2px 0 #14532d;
-  font-size: 0.9rem;
-}
-
-#sim-controls-slot button.sim-ui-btn.is-success:hover {
-  background: #16a34a;
-  color: #ffffff;
-}
-
-/* Tombol Reset (Merah Outline Tegas) */
-#sim-controls-slot button.sim-ui-btn.is-danger-outline {
-  background: #fef2f2;
-  border-color: #dc2626;
-  color: #991b1b;
-  box-shadow: 0 2px 0 #fca5a5;
-}
-
-#sim-controls-slot button.sim-ui-btn.is-danger-outline:hover {
-  background: #fee2e2;
-  color: #7f1d1d;
-}
-
-/* Slider Inline 1 Baris (Label+Badge | - | Range | +) */
-.sim-sliders-box {
-  padding: 6px 8px;
-  border-radius: 10px;
-  background: #f8fafc;
-  border: 1.5px solid #e2e8f0;
-  gap: 5px;
-}
-
-.sim-inline-slider {
-  display: grid;
-  grid-template-columns: 74px 44px minmax(0, 1fr) 44px;
-  gap: 6px;
-  align-items: center;
-  min-height: 44px;
-}
-
-.sim-s-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  font-size: 0.84rem;
-  font-weight: 800;
-  color: #0f172a;
-}
-
-.sim-s-badge {
-  padding: 2px 6px;
-  border-radius: 6px;
-  background: #e0f2fe;
-  color: #075985;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.78rem;
-  font-weight: 900;
-  min-width: 42px;
-  text-align: center;
-}
-
-.sim-inline-slider input[type="range"] {
-  width: 100%;
-  min-height: 44px;
-  margin: 0;
-  accent-color: #0369a1;
-  cursor: pointer;
-}
-
-#sim-controls-slot button.sim-step-btn {
-  padding: 0;
-  font-size: 1.35rem;
-  line-height: 1;
-  background: #ffffff;
-  border-color: #64748b;
-  box-shadow: 0 2px 0 #cbd5e1;
-}
-
-/* Responsivitas Tablet / Layar Sempit */
-@media (max-width: 960px) {
-  [data-screen="simulasi"] .sim-layout {
-    grid-template-columns: 1fr;
-    height: auto;
-    overflow: visible;
-  }
-
-  .sim-board-frame {
-    min-height: 260px;
-  }
-
-  .circuit-canvas-wrap {
-    min-height: 225px;
-  }
-
-  [data-screen="simulasi"] .sim-control-col {
-    overflow: visible;
-  }
-}
 /* =====================================================================
    PATCH ZERO-SCROLL, KANVAS BESAR & DUAL-MODE (#screen-simulasi)
-   Ganti seluruh blok patch simulasi sebelumnya di bagian bawah style.css
    ===================================================================== */
 
 [data-screen="simulasi"] .sim-layout {
@@ -3450,13 +3083,14 @@ input[type="range"]::-moz-range-thumb {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .sim-topo-chips {
   display: flex;
   align-items: center;
   margin-right: 8px;
+  min-width: 0;
 }
 
 .sim-topo-chips > * + * {
@@ -3521,15 +3155,15 @@ input[type="range"]::-moz-range-thumb {
 }
 
 button.sim-seg-btn {
-  min-height: 36px;
-  min-width: 0;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
   padding: 0 10px;
   border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
   color: #334155;
   font-family: inherit;
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
@@ -3543,15 +3177,15 @@ button.sim-seg-btn.is-active {
 }
 
 button.sim-tb-pill {
-  min-height: 40px;
-  min-width: 0;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
   padding: 0 10px;
   border-radius: 9px;
   border: 1.5px solid #0284c7;
   background: #f0f9ff;
   color: #075985;
   font-family: inherit;
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
@@ -3565,8 +3199,10 @@ button.sim-tb-pill > .sim-flow-dot {
 }
 
 .sim-flow-dot {
-  width: 9px;
-  height: 9px;
+  width: 0.6em;
+  height: 0.6em;
+  min-width: 9px;
+  min-height: 9px;
   border-radius: 50%;
   display: inline-block;
   flex-shrink: 0;
@@ -3578,7 +3214,7 @@ button.sim-tb-pill > .sim-flow-dot {
 /* Frame Kanvas SVG Diperbesar Maksimal */
 .sim-board-frame {
   flex: 1 1 0%;
-  min-height: 290px;
+  min-height: 200px;
   display: flex;
   flex-direction: column;
   background: #ffffff;
@@ -3592,7 +3228,7 @@ button.sim-tb-pill > .sim-flow-dot {
 .circuit-canvas-wrap {
   position: relative;
   flex: 1 1 0%;
-  min-height: 260px;
+  min-height: 180px;
   width: 100%;
   overflow: hidden;
 }
@@ -3736,14 +3372,14 @@ button.sim-tb-pill > .sim-flow-dot {
 }
 
 .sim-chart-tabs .mini-pill {
-  min-height: 30px;
-  min-width: 0;
-  padding: 0 9px;
-  border-radius: 7px;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
+  padding: 0 10px;
+  border-radius: 8px;
   border: 1.5px solid #94a3b8;
   background: #f8fafc;
   color: #0f172a;
-  font-size: 0.74rem;
+  font-size: 0.76rem;
   font-weight: 800;
   cursor: pointer;
 }
@@ -3752,6 +3388,7 @@ button.sim-tb-pill > .sim-flow-dot {
   background: #0369a1;
   border-color: #0369a1;
   color: #ffffff;
+  box-shadow: 0 2px 5px rgba(3, 105, 161, 0.25);
 }
 
 .sim-chart-bars {
@@ -3765,7 +3402,7 @@ button.sim-tb-pill > .sim-flow-dot {
 
 .sim-bar-row {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) 62px;
+  grid-template-columns: 28px minmax(0, 1fr) 68px;
   grid-gap: 6px;
   gap: 6px;
   align-items: center;
@@ -3778,7 +3415,8 @@ button.sim-tb-pill > .sim-flow-dot {
 }
 
 .sim-bar-track {
-  height: 10px;
+  height: 0.65em;
+  min-height: 10px;
   border-radius: 999px;
   background: #e2e8f0;
   overflow: hidden;
@@ -3796,23 +3434,28 @@ button.sim-tb-pill > .sim-flow-dot {
   font-weight: 800;
   text-align: right;
   color: #0f172a;
+  font-variant-numeric: tabular-nums;
 }
 
 /* =====================================================================
-   PANEL KONTROL KANAN — 5 BLOK, ZERO-SCROLL, TARGET SENTUH >= 44px
+   PANEL KONTROL KANAN — 5 BLOK, ZERO-SCROLL, TARGET SENTUH >= 48px
    ===================================================================== */
 #sim-controls-slot {
-  height: 100%;
+  flex: 1 1 0%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .sim-ctrl-stack {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  flex: 1 1 0%;
   height: 100%;
   min-height: 0;
+  overflow: hidden;
 }
 
 .sim-ctrl-stack > * + * {
@@ -3847,11 +3490,10 @@ button.sim-tb-pill > .sim-flow-dot {
 .sim-btn-row.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .sim-btn-row.sim-actions-bottom { grid-template-columns: 1.5fr 1fr; }
 
-/* Override eksplisit agar tetap 44px di laptop 1280x720 & bebas overflow */
 #sim-controls-slot button.sim-ui-btn {
   box-sizing: border-box;
-  min-height: 44px;
-  min-width: 44px;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
   padding: 4px 6px;
   border-radius: 10px;
   border: 1.5px solid #94a3b8;
@@ -3921,6 +3563,36 @@ button.sim-tb-pill:focus-visible {
   box-shadow: 0 2px 0 #fca5a5;
 }
 
+/* Hover aman khusus perangkat mouse/trackpad (tidak lengket di layar sentuh IFP) */
+@media (hover: hover) and (pointer: fine) {
+  .svg-hotspot:hover .hotspot-ring {
+    fill: rgba(2, 132, 199, 0.12);
+    stroke: #0284c7;
+    stroke-width: 2;
+  }
+  #sim-controls-slot button.sim-ui-btn:hover {
+    background: #e0f2fe;
+    border-color: #0284c7;
+    color: #0c4a6e;
+  }
+  #sim-controls-slot button.sim-ui-btn.is-active:hover {
+    background: #0284c7;
+    color: #ffffff;
+  }
+  #sim-controls-slot button.sim-preset-btn:hover {
+    background: #fef3c7;
+    color: #78350f;
+  }
+  #sim-controls-slot button.sim-ui-btn.is-success:hover {
+    background: #16a34a;
+    color: #ffffff;
+  }
+  #sim-controls-slot button.sim-ui-btn.is-danger-outline:hover {
+    background: #fee2e2;
+    color: #7f1d1d;
+  }
+}
+
 /* 4 Slider Inline 1 Baris */
 .sim-sliders-box {
   padding: 5px 7px;
@@ -3935,11 +3607,11 @@ button.sim-tb-pill:focus-visible {
 
 .sim-inline-slider {
   display: grid;
-  grid-template-columns: 74px 44px minmax(0, 1fr) 44px;
+  grid-template-columns: 78px var(--touch-min) minmax(0, 1fr) var(--touch-min);
   grid-gap: 6px;
   gap: 6px;
   align-items: center;
-  min-height: 44px;
+  min-height: var(--touch-min);
 }
 
 .sim-s-label {
@@ -3959,13 +3631,13 @@ button.sim-tb-pill:focus-visible {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.78rem;
   font-weight: 900;
-  min-width: 42px;
+  min-width: 44px;
   text-align: center;
 }
 
 .sim-inline-slider input[type="range"] {
   width: 100%;
-  min-height: 44px;
+  min-height: var(--touch-min);
   margin: 0;
   accent-color: #0369a1;
   cursor: pointer;
@@ -3980,20 +3652,145 @@ button.sim-tb-pill:focus-visible {
   box-shadow: 0 2px 0 #cbd5e1;
 }
 
-/* Skala lega otomatis pada IFP Full HD / 4K (layar tinggi >= 860px) */
-@media (min-width: 1500px) and (min-height: 860px) {
+/* Kerapatan presisi jendela pendek 1280x720 (tetap zero-scroll & sentuh >= 44px) */
+@media (min-width: 821px) and (max-height: 760px) {
+  .stage-header {
+    padding: 6px 14px;
+  }
+  .stage-footer {
+    padding: 6px 14px;
+  }
+  .stage-body {
+    padding: 8px 14px;
+  }
+  [data-screen="simulasi"] .sim-layout {
+    grid-gap: 8px;
+    gap: 8px;
+  }
+  [data-screen="simulasi"] .sim-control-col {
+    padding: 6px 8px;
+  }
+  .sim-ctrl-stack > * + * {
+    margin-top: 4px;
+  }
+  .sim-sliders-box > * + * {
+    margin-top: 2px;
+  }
   #sim-controls-slot button.sim-ui-btn,
   .sim-inline-slider,
-  .sim-inline-slider input[type="range"] {
-    min-height: 54px;
-  }
+  .sim-inline-slider input[type="range"],
+  .stepper-btn,
+  .break-btn,
+  .preset-btn,
+  .sim-action-row .btn,
   button.sim-seg-btn,
-  button.sim-tb-pill {
-    min-height: 46px;
-    font-size: 0.85rem;
-  }
+  button.sim-tb-pill,
   .sim-chart-tabs .mini-pill {
-    min-height: 38px;
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .sim-inline-slider {
+    grid-template-columns: 78px 44px minmax(0, 1fr) 44px;
+  }
+  .stepper-row {
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+  }
+  .sim-board-frame {
+    min-height: 185px;
+  }
+  .circuit-canvas-wrap {
+    min-height: 165px;
+  }
+}
+
+/* Skala grid track lega untuk IFP 16:9 1440px–1699px */
+@media (min-width: 1440px) and (min-height: 780px) {
+  [data-screen="simulasi"] .sim-layout {
+    grid-template-columns: minmax(0, 1.68fr) minmax(390px, 1fr);
+  }
+  .sim-inline-slider {
+    grid-template-columns: 94px var(--touch-min) minmax(0, 1fr) var(--touch-min);
+  }
+  .sim-s-badge {
+    min-width: 50px;
+  }
+  .sim-bar-row {
+    grid-template-columns: 34px minmax(0, 1fr) 80px;
+  }
+  .bar-row {
+    grid-template-columns: 36px minmax(0, 1fr) 84px;
+  }
+  .sim-bottom-dock {
+    grid-template-columns: minmax(290px, 0.88fr) minmax(0, 1.12fr);
+  }
+}
+
+/* Skala grid track lega untuk IFP 75" Full HD 1920x1080 (DPR 1 / 4K DPR 2) */
+@media (min-width: 1700px) and (min-height: 860px) {
+  [data-screen="simulasi"] .sim-layout {
+    grid-template-columns: minmax(0, 1.65fr) minmax(420px, 1fr);
+    grid-gap: 14px;
+    gap: 14px;
+  }
+  .sim-inline-slider {
+    grid-template-columns: 112px var(--touch-min) minmax(0, 1fr) var(--touch-min);
+  }
+  .sim-s-badge {
+    min-width: 56px;
+  }
+  .sim-bar-row {
+    grid-template-columns: 38px minmax(0, 1fr) 88px;
+  }
+  .bar-row {
+    grid-template-columns: 40px minmax(0, 1fr) 92px;
+  }
+  .sim-bottom-dock {
+    grid-template-columns: minmax(320px, 0.88fr) minmax(0, 1.12fr);
+    grid-gap: 10px;
+    gap: 10px;
+  }
+  .sim-control-col,
+  [data-screen="simulasi"] .sim-control-col {
+    padding: 12px 14px;
+  }
+}
+
+/* Skala grid track lega untuk IFP 75" 4K Native 3840x2160 (DPR 1) */
+@media (min-width: 2560px) and (min-height: 1300px) {
+  [data-screen="simulasi"] .sim-layout {
+    grid-template-columns: minmax(0, 1.65fr) minmax(680px, 1fr);
+    grid-gap: 20px;
+    gap: 20px;
+  }
+  .sim-inline-slider {
+    grid-template-columns: 170px var(--touch-min) minmax(0, 1fr) var(--touch-min);
+    grid-gap: 10px;
+    gap: 10px;
+  }
+  .sim-s-badge {
+    min-width: 84px;
+  }
+  .sim-bar-row {
+    grid-template-columns: 56px minmax(0, 1fr) 136px;
+  }
+  .bar-row {
+    grid-template-columns: 58px minmax(0, 1fr) 142px;
+  }
+  .sim-bottom-dock {
+    grid-template-columns: minmax(500px, 0.88fr) minmax(0, 1.12fr);
+    grid-gap: 14px;
+    gap: 14px;
+  }
+  .sim-control-col,
+  [data-screen="simulasi"] .sim-control-col {
+    padding: 18px 22px;
+  }
+  .stage-header,
+  .stage-footer {
+    padding: 14px 28px;
+  }
+  .stage-body {
+    padding: 18px 28px;
   }
 }
 
@@ -4001,8 +3798,8 @@ button.sim-tb-pill:focus-visible {
 @media (max-width: 960px) {
   [data-screen="simulasi"] .sim-layout {
     grid-template-columns: 1fr;
-    height: auto;
-    overflow: visible;
+    height: 100%;
+    overflow: hidden;
   }
   .sim-board-toolbar {
     flex-wrap: wrap;
@@ -4015,6 +3812,6 @@ button.sim-tb-pill:focus-visible {
     grid-template-columns: 1fr;
   }
   .sim-board-frame {
-    min-height: 240px;
+    min-height: 180px;
   }
 }
